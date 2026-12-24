@@ -425,21 +425,37 @@ How it was made, in order:
 - **Why squash here and not in the tower?** This was a single PR with nothing built on top, so squashing breaks nothing and the
   history gets one clear line.
 
-### Step 26: an email got into the clean copy, so it will be made again
+### Step 26: an email got into the clean copy, so it was made again
 
 - **What happened:** the same fix was merged into the clean copy on GitHub. That merge recorded the **account owner's email**, which
   is exactly what the clean copy exists to prevent.
 - **Why?** Every commit carries an email. When a merge is done with your account, GitHub uses your main address unless the setting
   **Keep my email addresses private** is on. Then it uses a stand-in ending in `noreply.github.com`.
 - **Why not just delete the commit?** GitHub keeps a PR's page and its commit even after the commit leaves the branch.
-- **The decision:** that repo stays private, and the public copy is made again by the same script, from the development repo, as one
-  clean commit.
+- **The decision:** that repo was renamed and stayed private, and the public copy was made again by the same script, from the
+  development repo, as one clean commit.
 - **The lesson:** a clean copy is not a one-time step. Any later merge can spoil it, so check it right before publishing.
 
 ### Step 27: a PR for the gap (PR #43, 24 December)
 
 - **What:** the fix in step 39 of the story has its own PR, with this explanation in another on top.
 - **Why not together?** Whoever reviews a security fix should see only the code, without hundreds of lines of explanation.
+
+### Step 28: the project goes public (24 December)
+
+- **What:** the clean copy is in a repo called `sessiongrant`, which anyone can open without an account.
+- **How, in order:**
+  1. The script made the copy from master, once the fix in #43 was in it.
+  2. It went to a new **private** repo as one commit carrying a stand-in email.
+  3. It was checked again: no personal email and no private links.
+  4. The owner opened it personally: **Settings**, then **Danger Zone** at the bottom, then **Change visibility**.
+  5. We checked from outside, signed out: the new repo opens, and the development repo answers **404**.
+- **Why 404 and not "forbidden"?** So that GitHub does not tell a stranger that a private repo of that name exists.
+- **Why "Danger Zone"?** Anyone can copy a public repo in seconds. Making it private again does not bring those copies back.
+- **Later updates:** every change goes into the development repo first, and the script carries it to the public copy. That way the
+  check happens every time.
+- **The download:** the first public version is `v0.4.0-rc3`, because `rc2` lacks the fix in #43. The owner makes the release by
+  hand, as in step 13.
 
 ## Part three: quick questions
 
@@ -453,7 +469,7 @@ that never started from #25 on. The only real failure in the runs we reviewed wa
 
 **Draft or pre-release?** A draft is unpublished. A pre-release is published and marked not final.
 
-**How will the final version come out?** Try the rc, fix what is found, tag `v0.3.0`, publish without the pre-release mark.
+**How will the final version come out?** Try the rc, fix what is found, tag `v0.4.0`, publish without the pre-release mark.
 GitHub then labels it **Latest**.
 
 **Why are old branches still there?** They were kept on purpose during the merge, as deleting one can close the PR built on it.
@@ -462,7 +478,7 @@ The merged ones can now go without losing anything.
 **The merges carry the owner's name. Did they write the code?** No. A merge is recorded under the account that did it, and
 Claude used that account. Commits say who wrote what, and most say Claude.
 
-**Why isn't the repo public?** The original stays private, because its history holds an email address and old files. What
-gets published is a clean copy of the final code (steps 24 and 26).
+**Why are there two repos?** The development repo is private, because its history holds an email address and old files. The public
+one is a clean copy of the final code (steps 24, 26 and 28).
 
 Next: [6. Technologies and tools](06-technologies-and-tools.md)

@@ -60,7 +60,7 @@ Real enforcement in a throwaway network namespace (root; needs `unshare`, `/dev/
 `curl`, `python3`; no WireGuard install, it uses wireguard-go inside pacp):
 
 ```bash
-git clone https://github.com/ahmedshaaban57/sessiongrant && cd pacp
+git clone https://github.com/ahmedshaaban57/sessiongrant && cd sessiongrant
 mkdir -p bin && cp /path/to/pacp-linux-amd64 bin/pacp && chmod +x bin/pacp
 sudo ./scripts/live-wg-demo.sh   # prints PASS/FAIL per check; uses bin/pacp when Go is not installed
 ```

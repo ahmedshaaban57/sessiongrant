@@ -16,15 +16,14 @@ Nothing to install first.
 
 You are now signed in as **Dana Okafor**, the sample administrator.
 
-**About versions:** the `v0.3.0-rc1` file has the old interface. The pages in this guide are from `v0.4.0`. If
-yours looks different, that is why.
+**About versions:** the pages in this guide are from `v0.4.0`. An older version looks different.
 
 ## On Linux, macOS or WSL
 
 You need Git and Go 1.24 or newer. Clone the repo (the green **Code** button has the address), then:
 
 ```bash
-cd pacp
+cd sessiongrant
 make up
 ```
 
