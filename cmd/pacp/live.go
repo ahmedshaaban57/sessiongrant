@@ -332,6 +332,19 @@ type agentProcess struct {
 	last   string
 }
 
+// agentStateFile is where the agent keeps the guard's fronted-services list, so
+// that a full reboot (which loses the kernel nftables table) does not leave
+// services open to plain routing until the first sync. Under systemd it is in
+// the unit's StateDirectory, because the seed may be in read-only /etc;
+// otherwise it is next to the seed file.
+func agentStateFile(seed string) string {
+	dir, _, _ := strings.Cut(os.Getenv("STATE_DIRECTORY"), ":")
+	if dir == "" {
+		dir = filepath.Dir(seed)
+	}
+	return filepath.Join(dir, "pacp-fronted.json")
+}
+
 func runAgent(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("agent", flag.ExitOnError)
 	seed := fs.String("seed", "var/seed.json", "seed file with agent id, token and controller key")
@@ -348,7 +361,7 @@ func runAgent(ctx context.Context, args []string) error {
 	if *url == "" {
 		*url = sf.ControllerURL
 	}
-	backend, err := newBackend(*backendKind, *wgIface)
+	backend, err := newBackend(*backendKind, *wgIface, agentStateFile(*seed))
 	if err != nil {
 		return err
 	}

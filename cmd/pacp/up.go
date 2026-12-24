@@ -90,7 +90,7 @@ func startUp(ctx context.Context, cfg upConfig) (*upRunning, error) {
 		st.Close()
 		return nil, err
 	}
-	backend, err := newBackend(cfg.Backend, cfg.WGIface)
+	backend, err := newBackend(cfg.Backend, cfg.WGIface, filepath.Join(cfg.Dir, "pacp-fronted.json"))
 	if err != nil {
 		st.Close()
 		return nil, err

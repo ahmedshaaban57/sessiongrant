@@ -50,8 +50,10 @@ sudo cat /var/lib/pacp/seed.json                  # admin token for the console
 **Tested:** install, both services, restart, crash recovery (SIGKILL), grant
 confirmed by the agent service, revoke, file permissions, no capabilities: on
 Ubuntu 24.04 systemd 255 in a privileged container (13/13), and in CI on the
-GitHub Ubuntu runner. **Not tested:** the WireGuard drop-in under systemd,
-agents on a second machine, other distributions.
+GitHub Ubuntu runner. The WireGuard drop-in, with the
+agent on a machine of its own, was run in the four-machine lab
+(a test kept in the private development repository, Ubuntu 24.04). **Not tested:** other
+distributions.
 
 ## بالمصري (للمبتدئين)
 

@@ -149,7 +149,7 @@ choices; no code changed.
 - **Docker**: one container for the controller, one for the agent.
 - **systemd**: two background services with permissions cut to the minimum.
 
-Both run the agent in simulation. WireGuard inside Docker or systemd is **untested**.
+Both run the agent in simulation. WireGuard inside Docker is **untested**; as a systemd service it was tried much later, in step 41.
 
 ## 16 December: signing in with a company account
 
@@ -449,9 +449,8 @@ answer. If the server was unreachable at that moment, the back door stayed open 
 4. Ran the 4-machine lab again on the fix. The 24 checks gave the same results. With the server unreachable, the gateway's program
    was restarted, and system 1 was still blocked from system 2.
 
-**What is left?** If the **whole machine** restarts, the kernel forgets everything, so this protection returns only after the first
-successful contact with the server. We tried this in the lab with the server unreachable, and the back door was indeed open until
-contact returned. It is on the [missing list](11-whats-missing.md).
+**What was left then?** If the **whole machine** restarts, the kernel forgets everything, and this protection returned only after
+the first successful contact with the server. Step 41 closed that.
 
 **The lesson:** a fix needs an attacker too. A test that fails before the fix and passes after it is the proof that it did something.
 
@@ -462,5 +461,33 @@ contact returned. It is on the [missing list](11-whats-missing.md).
 - **`v0.4.0-rc2`** holds the fix from step 38. It replaced the previous version after a backup, and all the old data appeared.
 - **Keep in mind:** blocking on Windows is **simulated**. This showed that the program, the interface and the upgrade work, not real
   blocking. The fixes in steps 38 and 39 take effect on Linux only.
+
+### Step 41: the protection returns even after a power cut (24 December)
+
+**The problem:** the fix in step 39 takes the list from the kernel. If the gateway machine loses power, the kernel's memory is wiped.
+If the main server is unreachable at that moment, the back door stays open until it returns.
+
+**The idea:** what is in memory goes with the power, and what is on disk stays. So the gateway now writes the list of protected
+services to a file, `pacp-fronted.json`, and reads it as it starts.
+
+**What we did, in order:**
+
+1. The gateway saves the list to the file. When it starts and finds nothing in the kernel, it takes the list from there.
+2. The first contact with the server replaces that list with the new one. The server still decides; the file only covers the wait.
+3. We reviewed the first version of the fix and found a mistake: as a systemd service the gateway was not allowed to write anywhere,
+   so the file was **never saved**. We gave it exactly one place to write.
+4. Our test was weak too. It wiped the nftables rules and called that a restart. We replaced it with one that really cuts the
+   virtual machine's power and boots it again.
+5. We ran it two ways: the gateway started by hand, and as a systemd service. All 12 checks passed.
+
+**Why is an old file not dangerous?** It only says "block whatever does not come from the tunnel". It never lets anyone in. At worst
+it blocks a little too much until the server answers.
+
+**What is left?** This protection starts with the gateway's program. It is missing between the machine starting and the program
+starting, and before the gateway's first ever contact with the server. The test confirms the first case openly.
+
+**Keep in mind:** this fix is in the code but not in the `v0.4.0-rc3` download, which was built before it.
+
+**The lesson:** test the real thing, not an imitation. The imitation passed while the systemd service was saving nothing.
 
 Next: [5. Everything done on GitHub](05-github.md)

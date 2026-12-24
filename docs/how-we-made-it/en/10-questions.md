@@ -71,8 +71,9 @@ Not through the gateway. If the two servers share a cable or a switch, yes, beca
 should sit on its own network behind the gateway.
 
 **Did that test find anything?**
-Yes. A server behind the gateway could reach another service with no grant. We closed it, then found a case the fix had missed (a
-restart while the server is unreachable) and closed that too.
+Yes. A server behind the gateway could reach another service with no grant. We closed it, then found two cases the fix
+had missed while the server is unreachable: the program restarting, and the whole machine restarting. We closed those too. What is
+left is the time between the machine starting and the gateway's program starting, and before its first ever contact.
 
 **What if the controller is broken into?**
 That is the worst case: it holds the signing key and could create any grant. The stronger answer is keeping the key in a KMS

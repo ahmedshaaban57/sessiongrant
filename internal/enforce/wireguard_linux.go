@@ -5,10 +5,13 @@ package enforce
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"sync"
@@ -41,6 +44,12 @@ type WireGuardConfig struct {
 	// interface must be dedicated to pacp: peers found on it at start are
 	// adopted and parked.
 	PeerLinger time.Duration
+	// StateFile, if set, is a file where the fronted-services list is kept
+	// so the guard survives a full reboot (the kernel nftables table is
+	// gone then, so the in-table carry-over cannot help, and the controller
+	// may be unreachable at start). The controller stays the authority: the
+	// first sync replaces whatever was loaded. Empty disables persistence.
+	StateFile string
 }
 
 // Device identity on the data plane: each Rule carries the device's
@@ -78,8 +87,11 @@ type WireGuard struct {
 	// interface, so a fronted service is reachable only through the tunnel.
 	fronted    *nftables.Set
 	frontedCur map[[8]byte]bool
-	rules      map[string]wgRule    // by grant ID
-	peers      map[wgtypes.Key]bool // peers this backend added
+	// stateSaved: StateFile holds frontedCur. stateFailed: the last save
+	// failed and was already reported.
+	stateSaved, stateFailed bool
+	rules                   map[string]wgRule    // by grant ID
+	peers                   map[wgtypes.Key]bool // peers this backend added
 	// atStart is what the previous table's set held when this backend
 	// started, element key -> remaining kernel timeout (0 = none). Read
 	// before the table is recreated, as evidence for grants that ended
@@ -253,6 +265,18 @@ func (w *WireGuard) install() error {
 			w.nft.DelTable(t)
 		}
 	}
+	// A full reboot loses the kernel table, so nothing was carried over
+	// above. Re-apply the last persisted list, if any, so the guard is on
+	// from the first moment even before the controller can be reached. A
+	// stale list can only over-block non-tunnel traffic (fail-safe); the
+	// first sync reconciles it.
+	if len(w.frontedCur) == 0 && w.cfg.StateFile != "" {
+		for _, k := range loadFronted(w.cfg.StateFile) {
+			kk := k
+			w.frontedCur[kk] = true
+			fronted = append(fronted, nftables.SetElement{Key: kk[:]})
+		}
+	}
 	w.table = w.nft.AddTable(&nftables.Table{Family: nftables.TableFamilyINet, Name: w.cfg.Table})
 	w.set = &nftables.Set{Table: w.table, Name: "grants", HasTimeout: true, Concatenation: true,
 		KeyType: nftables.MustConcatSetType(nftables.TypeIPAddr, nftables.TypeIPAddr, nftables.TypeInetService)}
@@ -339,6 +363,62 @@ func frontedKey(addr string) ([8]byte, error) {
 	return k, nil
 }
 
+// loadFronted reads the persisted fronted-services keys. A missing or
+// unreadable file yields nothing: the guard then waits for the first sync,
+// the same as before persistence existed.
+func loadFronted(path string) [][8]byte {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var addrs []string
+	if err := json.Unmarshal(b, &addrs); err != nil {
+		return nil
+	}
+	var out [][8]byte
+	for _, a := range addrs {
+		if k, err := frontedKey(a); err == nil {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// saveFronted persists the fronted-services list atomically: write a temp
+// file, rename it, and sync both to disk (the point is to survive a power cut).
+func saveFronted(path string, addrs []string) error {
+	addrs = append([]string{}, addrs...) // the caller's slice is the snapshot's
+	sort.Strings(addrs)
+	b, err := json.Marshal(addrs)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync() // the rename itself
+}
+
 // GuardServices makes exactly addrs reachable only through the tunnel: the
 // forward chain's guard rule drops traffic to any of them that did not come
 // in on the WireGuard interface. It is idempotent and only touches the kernel
@@ -368,7 +448,9 @@ func (w *WireGuard) GuardServices(addrs []string) error {
 		}
 	}
 	if len(add) == 0 && len(del) == 0 {
-		return nil
+		// Still save: the list may have been carried over from the old table,
+		// or an earlier save may have failed.
+		return w.saveState(addrs)
 	}
 	if len(del) > 0 {
 		w.nft.SetDeleteElements(w.fronted, del)
@@ -382,6 +464,25 @@ func (w *WireGuard) GuardServices(addrs []string) error {
 		return fmt.Errorf("wireguard guard: flush: %w", err)
 	}
 	w.frontedCur = want
+	w.stateSaved = false
+	return w.saveState(addrs)
+}
+
+// saveState writes the list to StateFile unless it is already there. A failed
+// save is retried on every call but reported once, so an unwritable directory
+// does not add a report per sync. Caller holds w.mu.
+func (w *WireGuard) saveState(addrs []string) error {
+	if w.cfg.StateFile == "" || w.stateSaved {
+		return nil
+	}
+	if err := saveFronted(w.cfg.StateFile, addrs); err != nil {
+		if w.stateFailed {
+			return nil
+		}
+		w.stateFailed = true
+		return fmt.Errorf("wireguard guard: active now, but not saved for the next reboot: %w", err)
+	}
+	w.stateSaved, w.stateFailed = true, false
 	return nil
 }
 

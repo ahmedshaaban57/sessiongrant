@@ -192,12 +192,12 @@ func runWGLab(ctx context.Context, args []string) error {
 
 // newBackend picks the agent's data plane. Device tunnel addresses are not
 // configured here: each signed grant carries its device's address.
-func newBackend(kind, iface string) (enforce.Backend, error) {
+func newBackend(kind, iface, stateFile string) (enforce.Backend, error) {
 	switch kind {
 	case "simulated":
 		return enforce.NewSimulated(), nil
 	case "wireguard":
-		return enforce.NewWireGuard(enforce.WireGuardConfig{Interface: iface})
+		return enforce.NewWireGuard(enforce.WireGuardConfig{Interface: iface, StateFile: stateFile})
 	}
 	return nil, fmt.Errorf("unknown backend %q (simulated|wireguard)", kind)
 }

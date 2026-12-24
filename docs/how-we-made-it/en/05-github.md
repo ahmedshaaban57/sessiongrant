@@ -457,6 +457,15 @@ How it was made, in order:
 - **The download:** the first public version is `v0.4.0-rc3`, because `rc2` lacks the fix in #43. The owner makes the release by
   hand, as in step 13.
 
+### Step 29: a PR corrected before its merge (PR #46, 24 December)
+
+- **What:** the fix in step 41 of the story: the protection returns after the whole gateway machine restarts.
+- **How:** the PR was opened and the owner approved it. Before merging we reviewed it again and found the two mistakes described in
+  step 41, so we added a commit that corrects them to the same branch, ran the tests again, and then merged.
+- **Why not a new PR?** A PR follows its branch: any new commit on the branch appears in it by itself.
+- **The type:** a **squash merge**, so the 4 commits entered master as one.
+- **The lesson:** while a PR is open it can still be reviewed, and that is the cheapest time to find a mistake.
+
 ## Part three: quick questions
 
 **Why so many red marks?** Two causes that are not the code: macOS machines cancelled by GitHub before starting, and tests

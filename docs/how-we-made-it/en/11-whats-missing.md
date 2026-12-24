@@ -23,16 +23,16 @@ Ordered by importance. **(Suggested)** marks our recommendation.
 - **Real enforcement is Linux only.**
   - State that the gateway is Linux while people connect from any system **(Suggested)**; that is the natural shape anyway.
   - Build a Windows version with WFP. A large job.
-- **After the whole machine restarts, the "only through the tunnel" rule returns after the first contact with the server.** Until then,
-  a server behind the gateway could reach another service with no grant.
-  - The gateway saves the list to a file and loads it as it starts **(Suggested)**.
-  - Write a fixed rule in the machine's own firewall. That is possible today.
+- **The "only through the tunnel" rule starts with the gateway's program.** Between the machine starting and the program starting, and
+  before its first ever contact with the server, a server behind the gateway could reach another service with no grant.
+  - Write a fixed rule in the machine's own firewall, loaded before the network **(Suggested)**. That is possible today.
+  - Let the machine pass traffic between networks only once the gateway's program is running.
 - **What happens after a permitted sign-in is out of our control:** becoming root on the server, or moving over a cable that does not
   cross the gateway.
   - Harden each server, and give each its own network behind the gateway **(Suggested)**.
   - Record sessions, so you at least know what happened.
-- **Real WireGuard was not tried inside Docker or as a systemd service.**
-  - Run the 4-machine lab with the gateway as a systemd service **(Suggested)**.
+- **Real WireGuard was not tried inside Docker.** As a systemd service it was tried in the 4-machine lab, on Ubuntu 24.04 only.
+  - Run the same lab with the gateway inside Docker **(Suggested)**.
 - **The agent proves itself with a token.** mTLS would give it a certificate too.
 - **An administrator can add an invented engineer and give it access.** It is recorded, not prevented.
   - Require a second administrator's approval for new people **(Suggested)**.
@@ -81,9 +81,8 @@ Ordered by importance. **(Suggested)** marks our recommendation.
 
 1. A trial on real machines.
 2. An outside security review.
-3. Saving the list of protected services for a machine restart.
-4. Encrypted backups and signing key rotation.
-5. Adding gateways from the interface.
+3. Encrypted backups and signing key rotation.
+4. Adding gateways from the interface.
 
 The first two answer the most important question: does it work **outside the lab**? Adding features such as UDP before that
 creates more places to fail without helping anyone.

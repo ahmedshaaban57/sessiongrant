@@ -19,7 +19,7 @@ func runWGLab(context.Context, []string) error { return fmt.Errorf("wglab: %w", 
 
 func netnsLoopbackUp() error { return errLinuxOnly }
 
-func newBackend(kind, _ string) (enforce.Backend, error) {
+func newBackend(kind, _, _ string) (enforce.Backend, error) {
 	switch kind {
 	case "simulated":
 		return enforce.NewSimulated(), nil

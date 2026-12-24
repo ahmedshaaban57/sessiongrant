@@ -85,9 +85,10 @@ from sending, and report numbering after a restart.
 - The same author wrote the code and the tests. Independent oracles reduce that problem; they do not remove it.
 - The kernel's own WireGuard was used only in the 4-machine lab ([step 37](04-the-story.md)). The other tests use wireguard-go.
 - Those 4 machines are virtual, on one computer. Separate computers on a real network have not been tried.
-- The 4-machine lab ran again after the fix in step 39, with 5 more checks for restarts. Some of them confirm a gap that remains:
-  after the whole gateway machine restarts with the server unreachable, the "only through the tunnel" rule is off until the first
-  contact.
+- The 4-machine lab ran again after the fix in step 39 and again after [step 41](04-the-story.md).
+- Another 12 checks cover restarts: they cut the gateway machine's power and boot it again with the server unreachable. All passed,
+  but not all are "an attack was blocked". One confirms a known limit: the "only through the tunnel" rule is not there before the
+  gateway's program starts.
 - PR #8 records that one live-wg run had 11 failures, then three runs passed fully. The cause was not found. We mention it
   because it happened.
 - Claude ran the break-out test, not an outside specialist. No professional has tried to break in yet.

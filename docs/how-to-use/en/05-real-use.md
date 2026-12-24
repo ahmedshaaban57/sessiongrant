@@ -42,13 +42,16 @@ Details: [WIREGUARD.md](../../WIREGUARD.md).
   through the gateway today will be cut off.
 - The program controls who **reaches** a server. What happens after sign-in, such as someone using a mistake to become root, is up to
   that server, so harden it.
-- After the gateway machine restarts, check that it has reached the main server. The protection in the second point returns after
-  the first contact.
+- Have the gateway's program start with the machine. The protection in the second point starts with it, even if the main server is
+  unreachable. Only the very first time does it need to reach the server first.
+- `v0.4.0-rc3` and earlier: after the whole machine restarts, that protection returns after the first contact with the server, so
+  check that it has reached it.
 
 ## Keep it running in the background
 
 `docker compose up -d`, or `sudo packaging/systemd/install.sh` for systemd services. Both run the simulated gateway. Real
-WireGuard inside them is **untested**.
+WireGuard was tested as a systemd service on Ubuntu 24.04; the steps are in the
+[systemd README](../../../packaging/systemd/README.md). Inside Docker it is **untested**.
 
 ## Company sign-in (SSO)
 

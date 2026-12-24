@@ -509,7 +509,7 @@ func (a *Agent) apply(ctx context.Context, snap policy.Snapshot, anchor time.Dur
 	// the interface, and the guarantee is documented as WireGuard-only.
 	if g, ok := a.backend.(enforce.ServiceGuard); ok {
 		if err := g.GuardServices(snap.FrontedServices); err != nil {
-			a.queue(policy.Report{Kind: policy.ReportRejected, Detail: "service guard not applied, will retry: " + err.Error()})
+			a.queue(policy.Report{Kind: policy.ReportRejected, Detail: "service guard incomplete, will retry: " + err.Error()})
 		}
 	}
 }

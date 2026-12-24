@@ -104,8 +104,9 @@ Run it yourself on Linux as root: `make hard`.
   to another host over a path that never crosses the gateway (a direct link, a
   shared switch), is outside what a network-access gateway can see. Put services
   on separate hosts/segments and harden each host as usual. The list of fronted
-  services survives an agent restart, but not a reboot of the gateway machine:
-  after a reboot the guard starts with the first successful sync.
+  services is kept on the gateway's disk, so the guard is back as soon as the
+  agent starts after a reboot, even if the controller is unreachable. Until the
+  agent has started, and before its first ever sync, the guard is not there.
 - **Mostly tested with userspace wireguard-go.** The kernel WireGuard module was used in one test only, between four
   virtual machines on one computer. Re-adding a removed peer can take about 15 s before the client re-handshakes ([docs/WIREGUARD.md](docs/WIREGUARD.md)).
 - **SQLite, one controller.** No Postgres, no clustering, no scheduled backups (`pacp backup` makes one when you run it).

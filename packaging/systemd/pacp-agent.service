@@ -18,6 +18,9 @@ Environment=PACP_AGENT_LISTEN=127.0.0.1:8081
 Environment=PACP_BACKEND=simulated
 Environment=PACP_WG_IFACE=wg0
 EnvironmentFile=-/etc/pacp/pacp.env
+# The one writable place: the list of guarded services, kept for the next reboot.
+StateDirectory=pacp
+StateDirectoryMode=0700
 UMask=0077
 ExecStart=/usr/local/bin/pacp agent -seed ${PACP_SEED} -listen ${PACP_AGENT_LISTEN} -backend ${PACP_BACKEND} -wg-iface ${PACP_WG_IFACE}
 # Before the controller's first start there is no seed file yet: keep retrying.

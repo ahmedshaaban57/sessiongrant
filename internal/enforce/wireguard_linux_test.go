@@ -582,3 +582,98 @@ func TestServiceGuardSurvivesAgentRestart(t *testing.T) {
 		t.Fatalf("after the first sync the fronted set must hold only the historian:\n%s", set)
 	}
 }
+
+// TestServiceGuardSurvivesReboot checks the on-disk persistence: after a full
+// reboot the kernel nftables table is gone, so the in-table carry-over cannot
+// help. A backend started with a StateFile re-applies the last persisted
+// fronted list before any controller contact, closing the window where a host
+// behind the gateway could reach another fronted service by plain routing.
+func TestServiceGuardSurvivesReboot(t *testing.T) {
+	if !inThrowawayNetns(t) {
+		return
+	}
+	r := newRig(t)
+	state := t.TempDir() + "/fronted.json"
+
+	// This backend persists; teardown the first one and wipe the whole
+	// ruleset to stand in for a reboot (nothing carries over in the kernel).
+	first, err := enforce.NewWireGuard(enforce.WireGuardConfig{Interface: "pacpwg0", StateFile: state})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.GuardServices([]string{historian, scada}); err != nil {
+		t.Fatal(err)
+	}
+	first.Teardown()
+	if out, err := exec.Command("nft", "flush", "ruleset").CombinedOutput(); err != nil {
+		t.Fatalf("flush ruleset: %v\n%s", err, out)
+	}
+
+	// Reboot: a fresh backend with the same StateFile must restore the guard
+	// from disk, before any GuardServices (sync) call.
+	rebooted, err := enforce.NewWireGuard(enforce.WireGuardConfig{Interface: "pacpwg0", StateFile: state})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rebooted.Teardown() })
+	out, err := exec.Command("nft", "list", "set", "inet", "pacp", "fronted").CombinedOutput()
+	if err != nil {
+		t.Fatalf("nft list: %v\n%s", err, out)
+	}
+	for _, want := range []string{"10.20.0.15 . 443", "10.20.0.30 . 8443"} {
+		if !strings.Contains(string(out), want) {
+			t.Fatalf("after a reboot the persisted guard must hold %q before any sync:\n%s", want, out)
+		}
+	}
+	_ = r
+}
+
+// TestServiceGuardSavesUnchangedList: the list is saved even when the kernel
+// already holds it (carried over from an agent that did not save it), and a
+// failed save is reported once and retried until it works.
+func TestServiceGuardSavesUnchangedList(t *testing.T) {
+	if !inThrowawayNetns(t) {
+		return
+	}
+	newRig(t)
+	services := []string{scada, historian}
+	old, err := enforce.NewWireGuard(enforce.WireGuardConfig{Interface: "pacpwg0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.GuardServices(services); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir() + "/missing"
+	state := dir + "/fronted.json"
+	next, err := enforce.NewWireGuard(enforce.WireGuardConfig{Interface: "pacpwg0", StateFile: state})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { next.Teardown() })
+	if err := next.GuardServices(services); err == nil {
+		t.Fatal("a save that fails must be reported")
+	}
+	if err := next.GuardServices(services); err != nil {
+		t.Fatalf("the same failure must be reported once, got %v", err)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := next.GuardServices(services); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(state)
+	if err != nil {
+		t.Fatalf("the unchanged list was never saved: %v", err)
+	}
+	for _, want := range services {
+		if !strings.Contains(string(b), want) {
+			t.Fatalf("saved list lacks %q: %s", want, b)
+		}
+	}
+	if services[0] != scada {
+		t.Fatal("saving must not reorder the caller's list")
+	}
+}

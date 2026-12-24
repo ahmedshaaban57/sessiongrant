@@ -121,8 +121,10 @@ namespace changes.
   machines (2026-12-23). The suites above use wireguard-go; the code path is the
   same wgctrl API.
 - The set of fronted services (`fronted`: traffic to them that did not arrive on
-  the tunnel is dropped) is carried over when the agent restarts. It is not
-  saved to disk, so after a reboot it is empty until the first successful sync.
+  the tunnel is dropped) is carried over when the agent restarts, and saved to
+  `pacp-fronted.json` for a reboot. The agent installs it when it starts, so
+  there is no guard between boot and agent start, before the first ever sync, or
+  after a reboot if that file could not be written (the agent reports that).
 - Runtime Tailscale wall-clock-step test: blocked here. Stepping
   CLOCK_REALTIME needs the container's system clock, which is shared and
   outside the project. Linux time namespaces cannot offset CLOCK_REALTIME, and
