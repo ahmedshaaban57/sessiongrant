@@ -1,0 +1,53 @@
+# Dex v2.46.1 for LOCAL DEVELOPMENT AND TESTS ONLY.
+# The passwords and the client secret below are public test values.
+# Never point a real deployment at this file.
+#
+#   dex serve dev/dex/config.yaml
+#   pacp serve -tls-dir ... -oidc-issuer http://127.0.0.1:5556/dex -oidc-client-secret-file dev/dex/client-secret.txt
+#
+# Users (password for all: "password"):
+#   dana.admin@example.com    group pacp-admins     (links to the seeded admin)
+#   sam.engineer@example.com  group pacp-engineers  (links to the seeded engineer)
+#   contractor@example.com    no pacp group         (sign-in is refused)
+issuer: http://127.0.0.1:5556/dex
+storage:
+  type: memory
+web:
+  http: 127.0.0.1:5556
+logger:
+  level: info
+oauth2:
+  skipApprovalScreen: true
+  pkce:
+    enforce: true            # authorization requests without PKCE are refused
+enablePasswordDB: true
+staticClients:
+- id: pacp
+  name: pacp (dev)
+  secret: dev-only-pacp-secret
+  redirectURIs:
+  - https://localhost:8443/auth/callback     # pacp up / pacp serve defaults
+  - https://127.0.0.1:8443/auth/callback
+  - https://127.0.0.1:28443/auth/callback    # scripts/live-oidc.sh
+staticPasswords:
+- email: dana.admin@example.com
+  hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+  username: dana
+  name: Dana Okafor
+  emailVerified: true
+  userID: 7d0c5d0e-2f7b-4c55-9a43-0d6f1f6c1a01
+  groups: [pacp-admins]
+- email: sam.engineer@example.com
+  hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+  username: sam
+  name: Sam Rivera
+  emailVerified: true
+  userID: 7d0c5d0e-2f7b-4c55-9a43-0d6f1f6c1a02
+  groups: [pacp-engineers]
+- email: contractor@example.com
+  hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+  username: contractor
+  name: Casey Contractor
+  emailVerified: true
+  userID: 7d0c5d0e-2f7b-4c55-9a43-0d6f1f6c1a03
+  groups: [contractors]

@@ -1,0 +1,9 @@
+FuzzAgentApply | execs: 1112026 | ok internal/agent 21.0s (harness now signs each fuzzed snapshot for the request)
+FuzzAgentSync | execs: 13609 | ok  	github.com/ahmedshaaban57/sessiongrant/internal/httpapi	21.067s
+FuzzIssueGrant | execs: 134269 | ok  	github.com/ahmedshaaban57/sessiongrant/internal/httpapi	21.079s
+FuzzCreateRequest | execs: 88993 | ok  	github.com/ahmedshaaban57/sessiongrant/internal/httpapi	21.086s
+FuzzApproveRequest | execs: 34991 | ok  	github.com/ahmedshaaban57/sessiongrant/internal/httpapi	21.184s
+FuzzRevokeGrant | execs: 34695 | ok  	github.com/ahmedshaaban57/sessiongrant/internal/httpapi	20.419s
+FuzzServiceMode | execs: 111194 | ok  	github.com/ahmedshaaban57/sessiongrant/internal/httpapi	20.185s
+FuzzAuthCallback | execs: 36475 | ok  	github.com/ahmedshaaban57/sessiongrant/internal/httpapi	21.111s
+FuzzVerify | execs: 2564440 | ok  	github.com/ahmedshaaban57/sessiongrant/internal/policy	20.146s

@@ -1,0 +1,152 @@
+# CI for pacp. Runs ONLY by hand (Actions tab > CI > Run workflow): by the
+# owner's decision nothing here starts on a push or a pull request, and the tests
+# are run locally with `make all` and `make hard`. To make it automatic again, add
+# `push:` and `pull_request:` under `on:`.
+#   test        gofmt, go vet, go test, the acceptance demo and the live HTTP demo (Linux)
+#   test-os     go vet + go test + demo on real Windows and macOS runners
+#   live-wg     REAL enforcement demo (WireGuard + nftables in a throwaway netns, root)
+#   release     cross-build all 5 binaries + the Windows zip + SHA256SUMS, uploaded as an artifact
+#   docker      build the image and run the compose smoke test (controller + agent containers)
+#   systemd     install both units on the runner's real systemd and run the systemd smoke test
+#   live-oidc   console SSO against a REAL Dex v2.46.1 built from its pinned tag (make live-oidc)
+name: CI
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then echo "not gofmt-ed:"; echo "$out"; exit 1; fi
+      - name: go vet
+        run: go vet ./...
+      - name: go test (WireGuard kernel tests skip without root; the live-wg job covers them)
+        run: go test -count=1 ./...
+      - name: acceptance demo (fake clocks)
+        run: go run ./cmd/pacp demo
+      - name: live demo (real processes, real clocks, HTTP)
+        run: make live
+
+  test-os:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -count=1 ./...
+      - run: go run ./cmd/pacp demo
+      - name: one-click start (START_PACP.bat) answers on https://127.0.0.1:8443
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          go build -o bin\pacp.exe .\cmd\pacp
+          $p = Start-Process cmd.exe -ArgumentList '/c','START_PACP.bat','-no-browser' -PassThru -NoNewWindow
+          $ok = $false
+          for ($i = 0; $i -lt 60 -and -not $ok; $i++) {
+            Start-Sleep -Seconds 1
+            try { $r = Invoke-WebRequest https://127.0.0.1:8443/ -SkipCertificateCheck -UseBasicParsing; $ok = $r.Content -match 'Who can reach what right now' } catch {}
+          }
+          Get-CimInstance Win32_Process -Filter "Name='pacp.exe'" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+          if (-not $ok) { throw "console did not answer" }
+          if (-not (Test-Path pacp-data\seed.json)) { throw "no sample users seeded" }
+          Write-Host "START_PACP.bat: console up with sample users"
+
+  live-wg:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: build pacp (as the normal user, so root does not need Go)
+        run: go build -o bin/pacp ./cmd/pacp
+      - name: WireGuard + nftables tests as root
+        run: |
+          go test -c -o bin/enforce.test ./internal/enforce
+          sudo bin/enforce.test -test.count=1 -test.v
+      - name: live WireGuard demo (root, throwaway network namespace)
+        run: sudo env "PATH=/usr/sbin:/usr/bin:/sbin:/bin" make live-wg
+
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # git describe needs tags/history for the version string
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: cross-build linux/windows/darwin (amd64 + arm64)
+        run: make release
+      - name: smoke-run the Linux binary
+        run: dist/pacp-linux-amd64 version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pacp-binaries
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: docker compose smoke test (builds the image)
+        run: packaging/docker/smoke-test.sh
+
+  systemd:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: CGO_ENABLED=0 go build -o bin/pacp -ldflags "-X main.version=ci-${GITHUB_SHA::7}" ./cmd/pacp
+      - name: install units on the runner's systemd
+        run: sudo packaging/systemd/install.sh bin/pacp
+      - name: systemd smoke test
+        run: sudo packaging/systemd/smoke-test.sh
+      - name: service logs
+        if: always()
+        run: sudo journalctl -u pacp-controller -u pacp-agent --no-pager | tail -60
+
+  live-oidc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: live OIDC sign-in with real Dex (Dex is built from tag v2.46.1, commit-pinned)
+        run: make live-oidc
+      - name: logs
+        if: always()
+        run: tail -40 var/live-oidc/dex.log var/live-oidc/controller.log || true

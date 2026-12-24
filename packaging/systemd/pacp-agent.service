@@ -1,0 +1,49 @@
+# pacp enforcement agent as a systemd service (Linux).
+# Default: SIMULATED backend (no packets are filtered). For real WireGuard +
+# nftables enforcement add the drop-in pacp-agent-wireguard.conf (see README.md).
+# Settings: /etc/pacp/pacp.env (PACP_SEED, PACP_AGENT_LISTEN, PACP_BACKEND, PACP_WG_IFACE).
+[Unit]
+Description=pacp enforcement agent (identity-based private access)
+After=network-online.target pacp-controller.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pacp
+Group=pacp
+# On the controller's machine the seed file is the one the controller wrote.
+# On another machine copy it to /etc/pacp/seed.json (owner pacp, mode 0600) and set PACP_SEED.
+Environment=PACP_SEED=/var/lib/pacp/seed.json
+Environment=PACP_AGENT_LISTEN=127.0.0.1:8081
+Environment=PACP_BACKEND=simulated
+Environment=PACP_WG_IFACE=wg0
+EnvironmentFile=-/etc/pacp/pacp.env
+UMask=0077
+ExecStart=/usr/local/bin/pacp agent -seed ${PACP_SEED} -listen ${PACP_AGENT_LISTEN} -backend ${PACP_BACKEND} -wg-iface ${PACP_WG_IFACE}
+# Before the controller's first start there is no seed file yet: keep retrying.
+Restart=always
+RestartSec=5
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

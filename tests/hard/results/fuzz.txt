@@ -1,0 +1,9 @@
+FuzzAgentApply | execs: 1331286 | ok  	github.com/ahmedshaaban57/sessiongrant/internal/agent	31.023s 
+FuzzAgentSync | execs: 176862 | ok  	github.com/ahmedshaaban57/sessiongrant/internal/httpapi	31.060s 
+FuzzIssueGrant | execs: 229518 | ok  	github.com/ahmedshaaban57/sessiongrant/internal/httpapi	31.072s 
+FuzzCreateRequest | execs: 162194 | ok  	github.com/ahmedshaaban57/sessiongrant/internal/httpapi	31.087s 
+FuzzApproveRequest | execs: 53891 | ok  	github.com/ahmedshaaban57/sessiongrant/internal/httpapi	30.589s 
+FuzzRevokeGrant | execs: 57191 | ok  	github.com/ahmedshaaban57/sessiongrant/internal/httpapi	30.084s 
+FuzzServiceMode | execs: 99375 | ok  	github.com/ahmedshaaban57/sessiongrant/internal/httpapi	31.092s 
+FuzzAuthCallback | execs: 89491 | ok  	github.com/ahmedshaaban57/sessiongrant/internal/httpapi	31.167s 
+FuzzVerify | execs: 3682824 | ok  	github.com/ahmedshaaban57/sessiongrant/internal/policy	30.131s 

@@ -1,0 +1,11 @@
+.git
+.github
+bin
+dist
+var
+pacp-data
+docs/evidence
+results
+*.md
+!packaging/**
+*.signing-key

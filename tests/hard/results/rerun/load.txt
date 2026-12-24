@@ -1,0 +1,24 @@
+=== RUN   TestConcurrentGrantsAndRevokes
+    load_test.go:252: MEASURE phase1: 300 grants in 443ms; phase2: 300 grants + 300 revokes in 720ms; request latency p50=530ms p95=705ms max=717ms over 900 requests
+    load_test.go:254: PASS load grants-created: 600 concurrent POST /api/grants all answered 201 [created=600] (oracle: HTTP status of each request)
+    load_test.go:255: PASS load revokes-accepted: 300 concurrent POST revoke all answered 200 [revoked=300] (oracle: HTTP status of each request)
+    load_test.go:256: PASS load no-5xx-or-transport-errors: no 5xx and no transport error on any of the 900 requests [bad=0] (oracle: HTTP status)
+    load_test.go:257: PASS load phase1-all-installed-before-revoke: all 300 phase-1 grants were installed on the agent before the revokes started [installed=300/300] (oracle: agent backend rule table)
+    load_test.go:315: MEASURE convergence after the last request: 1.246s; agent syncs=9 errors=0 (first: <nil>)
+    load_test.go:316: PASS load converged: within 60 s: every revoked grant is gone from the agent and REVOKED (agent confirmed removal); every live grant is installed and ACTIVE (agent confirmed) [converged=true after 1.246s] (oracle: agent backend rule table + GET /api/grants status)
+    load_test.go:317: PASS load agent-sync-errors: the agent's 50 ms sync loop saw no error [errors=0/9 first=<nil>] (oracle: error count of agent.Sync)
+    load_test.go:338: PASS load backend-set: agent backend holds exactly the 300 live grants: no revoked grant left, none missing, none unknown [revoked-left=0 live-missing=0 unknown=0 total=300] (oracle: enforce.Simulated rule table compared with the IDs the HTTP API returned)
+    load_test.go:350: PASS load statuses: all 300 revoked grants REVOKED (agent confirmed removal), all 300 live ACTIVE (agent confirmed) [matching=600/600] (oracle: GET /api/grants)
+    load_test.go:355: PASS load unique-ids: 600 distinct grant IDs returned [distinct=600] (oracle: set of IDs from the HTTP responses)
+    load_test.go:372: PASS load sql-grants: grants table: 600 rows, 600 distinct IDs [rows=600 distinct=600] (oracle: SQL count(*), count(distinct id))
+    load_test.go:375: PASS load sql-revocations: revocations table: exactly 300 rows, each for an existing grant [rows=300 joined=300] (oracle: SQL)
+    load_test.go:385: PASS load sql-audit-issued-revoked: audit rows: 600 grant_issued and 300 grant_revoked (none lost) [grant_issued=600 grant_revoked=300] (oracle: SQL count(audit_events by kind))
+    load_test.go:386: PASS load sql-audit-sent: audit rows: 600 grant_sent (each grant delivered once) and 300 revocation_sent [grant_sent=600 revocation_sent=300] (oracle: SQL)
+    load_test.go:387: PASS load sql-audit-agent: audit rows from the agent: 600 installed and 300 removed [installed=600 removed=300] (oracle: SQL)
+    load_test.go:391: PASS load sql-no-duplicate-reports: no duplicated agent sequence number in audit rows or enforcement_reports [dup audit seq=0 reports=901 distinct=901] (oracle: SQL)
+    load_test.go:394: PASS load sql-removed-reports: 300 distinct grants have a `removed` report and none of them lacks a revocation [distinct removed=300 removed-without-revocation=0] (oracle: SQL)
+    load_test.go:404: PASS load sql-integrity: SQLite integrity_check ok and foreign_key_check clean [integrity=ok fk-violations=0] (oracle: PRAGMA)
+--- PASS: TestConcurrentGrantsAndRevokes (2.66s)
+PASS
+SUMMARY load: 17 checks, 17 PASS, 0 FAIL
+ok  	github.com/ahmedshaaban57/sessiongrant/tests/hard/load	2.673s

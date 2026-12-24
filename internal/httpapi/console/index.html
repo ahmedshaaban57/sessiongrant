@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{BRAND}}</title>
+<meta name="description" content="{{TAGLINE}}">
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/app.css">
+<script src="/assets/theme.js"></script>
+<script src="/assets/app.js" defer></script>
+</head>
+<body data-brand="{{BRAND}}" class="booting">
+
+<div id="signin" hidden>
+  <div class="hello">
+    <div class="logo"><img src="/assets/icon.svg" alt="" width="44" height="44"><span>{{BRAND}}</span></div>
+    <h1>One person, one device, one service, for a limited time.</h1>
+    <p>Give someone access, take it back, and see when the gateway has really done it.</p>
+    <ol class="hello-steps">
+      <li><b>Ask or grant</b> Pick the person, their device, the service and how long.</li>
+      <li><b>The gateway confirms</b> Access counts as active only after the gateway says so.</li>
+      <li><b>It closes by itself</b> When time is up, or as soon as an administrator revokes it.</li>
+    </ol>
+  </div>
+  <div class="signin-box">
+    <h2>Sign in</h2>
+    <div class="alert bad" id="signinErr" role="alert" hidden></div>
+    <a class="btn primary wide" id="sso" href="/auth/login" hidden>Sign in with SSO</a>
+    <form id="tokenForm">
+      <p class="muted" id="tokenHint">Use your email and personal token.</p>
+      <label class="field">Your email
+        <input id="actor" type="email" autocomplete="username" placeholder="dana.admin@example.com" required></label>
+      <label class="field">Your API token
+        <input id="tok" type="password" autocomplete="off" required></label>
+      <button class="btn primary wide" id="tokenBtn">Sign in</button>
+      <p class="muted small">In the demo, tokens are in <code>seed.json</code> under <code>user_tokens</code>.</p>
+    </form>
+  </div>
+</div>
+
+<div id="app" hidden>
+  <aside class="side">
+    <a class="logo" href="#/access"><img src="/assets/icon.svg" alt="" width="34" height="34"><span>{{BRAND}}</span></a>
+    <nav id="nav" aria-label="Main"></nav>
+    <div class="me" id="me"></div>
+  </aside>
+  <div class="page">
+    <div class="simstrip" id="simBanner" hidden>
+      <strong>Blocking on this computer is SIMULATED.</strong>
+      <span>Grants and the audit log are real, but no network traffic is blocked here.</span>
+      <a href="#/guide">What does this mean?</a>
+    </div>
+    <div class="alert bad lost" id="lost" role="alert" hidden></div>
+    <main id="main" tabindex="-1">
+      <section class="view" id="v-access" aria-labelledby="h-access">
+        <header class="head">
+          <div><h1 id="h-access">Who can reach what right now</h1><p class="muted" id="accessSub"></p></div>
+          <button class="btn primary" id="newAccess" data-act="new"></button>
+        </header>
+        <div class="tiles" id="tiles"></div>
+        <div class="card mapcard">
+          <div class="cardhead"><h2>Live map</h2><div class="key" id="mapKey"></div></div>
+          <div class="map" id="map"></div>
+        </div>
+        <div class="card">
+          <div class="cardhead"><h2>Access list</h2>
+            <div class="tools">
+              <div class="seg" id="seg" role="group" aria-label="Filter access"></div>
+              <input type="search" id="q" placeholder="Search person, device, service" aria-label="Search access">
+            </div>
+          </div>
+          <div id="list"></div>
+        </div>
+      </section>
+
+      <section class="view" id="v-requests" aria-labelledby="h-requests" hidden>
+        <header class="head">
+          <div><h1 id="h-requests">Requests</h1><p class="muted" id="reqSub"></p></div>
+          <button class="btn primary" id="newRequest" data-act="ask">Ask for access</button>
+        </header>
+        <div id="reqWaiting"></div>
+        <div class="card" id="reqDoneCard"><div class="cardhead"><h2>Decided</h2></div><div id="reqDone"></div></div>
+      </section>
+
+      <section class="view" id="v-network" aria-labelledby="h-network" hidden>
+        <header class="head"><div><h1 id="h-network">Network</h1>
+          <p class="muted">A gateway stands in front of the services and does the actual opening and closing.</p></div></header>
+        <div id="network"></div>
+      </section>
+
+      <section class="view" id="v-activity" aria-labelledby="h-activity" hidden>
+        <header class="head"><div><h1 id="h-activity">Activity log</h1>
+          <p class="muted" id="actSub"></p></div></header>
+        <div class="card">
+          <div class="cardhead">
+            <div class="seg" id="srcSeg" role="group" aria-label="Who wrote the entry">
+              <button data-src="controller" aria-pressed="true">Control plane recorded</button>
+              <button data-src="agent" aria-pressed="false">Gateway confirmed</button>
+            </div>
+            <input type="search" id="aq" placeholder="Search the log" aria-label="Search the log">
+          </div>
+          <div id="activity"></div>
+        </div>
+      </section>
+
+      <section class="view" id="v-guide" aria-labelledby="h-guide" hidden>
+        <header class="head"><div><h1 id="h-guide">Guide</h1>
+          <p class="muted">What the words and colours on the other pages mean.</p></div></header>
+        <div class="card pad">
+          <h2>Recorded is not the same as confirmed</h2>
+          <div class="journey">
+            <div class="jstep rec"><span class="jn">1</span><b>Control plane recorded</b><p>An administrator clicked Give access or Revoke. The decision is saved here, and nothing more is known yet.</p></div>
+            <div class="jstep sent"><span class="jn">2</span><b>Sent to the gateway</b><p>The gateway picks up the signed decision the next time it checks in, normally within seconds.</p></div>
+            <div class="jstep conf"><span class="jn">3</span><b>Gateway confirmed</b><p>The gateway did it, checked it, and reported back. Only now is the door really open, or really closed.</p></div>
+          </div>
+        </div>
+        <div class="card pad">
+          <h2>What each state means</h2>
+          <dl class="states" id="states"></dl>
+        </div>
+        <div class="card pad two">
+          <div><h2>Simulated or real</h2>
+            <p>On Windows and macOS the gateway is <b>simulated</b>: it makes every decision and reports it, but it does not touch network traffic. You can learn and test everything here, but it protects nothing.</p>
+            <p>On Linux with WireGuard and nftables the gateway is <b>real</b>: the kernel itself lets the device in or blocks it. Every confirmation says which kind it came from.</p></div>
+          <div><h2>If the gateway goes offline</h2>
+            <p><b>Best effort:</b> access that is already open keeps working until its own time is up, then the gateway closes it without help.</p>
+            <p><b>Strict:</b> the gateway also closes access if it cannot reach this server for longer than the limit set on the service.</p></div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<dialog id="drawer" class="drawer" aria-label="Access details"><div id="drawerBody"></div></dialog>
+<dialog id="dlg" class="dlg" aria-labelledby="dlgTitle"></dialog>
+<div id="toasts" role="status" aria-live="polite"></div>
+<noscript><p class="noscript">This console needs JavaScript.</p></noscript>
+</body>
+</html>

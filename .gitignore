@@ -1,0 +1,7 @@
+/var/
+/bin/
+/pacp
+/pacp.exe
+/dist/
+/pacp-data/
+*.signing-key

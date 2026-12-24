@@ -1,0 +1,144 @@
+=== RUN   TestAgentRejectsForgedGrants
+    agent_attacks_test.go:173: PASS agent control-valid-grant-installs: a correctly signed grant is installed (oracle: backend rule table + Check)
+    agent_attacks_test.go:182: PASS agent unsigned-grant: grant with empty signature is not installed [rules installed=0] (oracle: enforce.Simulated rule table and Check decision, independent signer key)
+    agent_attacks_test.go:182: PASS agent garbage-signature: grant with non-base64 signature is not installed [rules installed=0] (oracle: enforce.Simulated rule table and Check decision, independent signer key)
+    agent_attacks_test.go:182: PASS agent signed-by-other-key: grant signed by a different Ed25519 key is not installed [rules installed=0] (oracle: enforce.Simulated rule table and Check decision, independent signer key)
+    agent_attacks_test.go:182: PASS agent tamper-grant_id: signed field grant_id changed after signing: grant not installed [rules installed=0] (oracle: enforce.Simulated rule table and Check decision, independent signer key)
+    agent_attacks_test.go:182: PASS agent tamper-device_id: signed field device_id changed after signing: grant not installed [rules installed=0] (oracle: enforce.Simulated rule table and Check decision, independent signer key)
+    agent_attacks_test.go:182: PASS agent tamper-device_pubkey: signed field device_pubkey changed after signing: grant not installed [rules installed=0] (oracle: enforce.Simulated rule table and Check decision, independent signer key)
+    agent_attacks_test.go:182: PASS agent tamper-device_tunnel_ip: signed field device_tunnel_ip changed after signing: grant not installed [rules installed=0] (oracle: enforce.Simulated rule table and Check decision, independent signer key)
+    agent_attacks_test.go:182: PASS agent tamper-service_id: signed field service_id changed after signing: grant not installed [rules installed=0] (oracle: enforce.Simulated rule table and Check decision, independent signer key)
+    agent_attacks_test.go:182: PASS agent tamper-service_addr: signed field service_addr changed after signing: grant not installed [rules installed=0] (oracle: enforce.Simulated rule table and Check decision, independent signer key)
+    agent_attacks_test.go:182: PASS agent tamper-max_offline_stripped: signed field max_offline_stripped changed after signing: grant not installed [rules installed=0] (oracle: enforce.Simulated rule table and Check decision, independent signer key)
+    agent_attacks_test.go:182: PASS agent tamper-issued_at: signed field issued_at changed after signing: grant not installed [rules installed=0] (oracle: enforce.Simulated rule table and Check decision, independent signer key)
+    agent_attacks_test.go:182: PASS agent tamper-expires_at_extended: signed field expires_at_extended changed after signing: grant not installed [rules installed=0] (oracle: enforce.Simulated rule table and Check decision, independent signer key)
+    agent_attacks_test.go:182: PASS agent tamper-expires_at_1ns: signed field expires_at_1ns changed after signing: grant not installed [rules installed=0] (oracle: enforce.Simulated rule table and Check decision, independent signer key)
+    agent_attacks_test.go:217: PASS agent signed-malformed-device-key: validly signed grant with a malformed WireGuard key is refused [rules=0] (oracle: enforce.Simulated rule table)
+    agent_attacks_test.go:217: PASS agent signed-malformed-tunnel-ip: validly signed grant with a malformed tunnel address is refused [rules=0] (oracle: enforce.Simulated rule table)
+    agent_attacks_test.go:229: PASS agent expired-grant: validly signed but already expired grant is not installed [rules=0] (oracle: rule table + Check)
+    agent_attacks_test.go:237: PASS agent issued-in-future: grant issued_at 1h ahead of controller time is rejected [rules=0] (oracle: rule table + Check)
+    agent_attacks_test.go:244: PASS agent issued-in-future-reported: rejection is reported to the controller (oracle: reports captured at the control-plane boundary)
+    agent_attacks_test.go:252: PASS agent zero-lifetime-grant: grant with expires_at == controller_time installs nothing [rules=0] (oracle: rule table)
+--- PASS: TestAgentRejectsForgedGrants (0.01s)
+=== RUN   TestAgentReplayAfterRevoke
+    agent_attacks_test.go:272: sync refused the controller answer: policy: snapshot signature or nonce does not verify: not an answer to this agent's request
+    agent_attacks_test.go:274: PASS agent replay-after-revoke-same-process: grant revoked and confirmed removed, then old snapshot replayed to the same agent process: not re-installed [removed-before-replay=true installed-after=false] (oracle: rule table + Check)
+    agent_attacks_test.go:290: sync refused the controller answer: policy: snapshot signature or nonce does not verify: not an answer to this agent's request
+    agent_attacks_test.go:295: PASS agent replay-after-revoke-after-restart: revoked-but-unexpired grant must not be installed by a replayed pre-revocation snapshot after the agent restarts [revoked-first=true reinstalled=false remaining=0s] (oracle: rule table of the restarted agent; grant was confirmed removed before restart)
+--- PASS: TestAgentReplayAfterRevoke (0.00s)
+=== RUN   TestAgentReplayExpiredSnapshotInstallsNothing
+    agent_attacks_test.go:308: sync refused the controller answer: policy: snapshot signature or nonce does not verify: not an answer to this agent's request
+    agent_attacks_test.go:310: PASS agent replay-expired-snapshot-after-restart: replayed snapshot containing a grant whose expires_at passed 2h50m ago installs no rule (checked immediately after sync, before any tick) [rules installed=0] (oracle: rule table read right after Sync)
+    agent_attacks_test.go:311: PASS agent replay-expired-snapshot-denied: and Check denies (oracle: Check)
+--- PASS: TestAgentReplayExpiredSnapshotInstallsNothing (0.00s)
+=== RUN   TestAgentControllerTimeRollback
+    agent_attacks_test.go:325: sync refused the controller answer: policy: snapshot signature or nonce does not verify
+    agent_attacks_test.go:327: PASS agent controller-time-rolled-back-running: snapshot with controller_time 1h in the past cannot extend a held grant beyond its signed expiry (oracle: Check at true T0+10m01s (grant expires T0+10m))
+    agent_attacks_test.go:336: sync refused the controller answer: policy: snapshot signature or nonce does not verify
+    agent_attacks_test.go:337: PASS agent controller-time-rolled-back-1h-fails-closed: grant issued 1h after the (rolled back) controller_time is rejected as issued-in-future, nothing installed [rules=0] (oracle: rule table)
+    agent_attacks_test.go:339: sync refused the controller answer: policy: snapshot signature or nonce does not verify
+    agent_attacks_test.go:342: PASS agent controller-time-rolled-back-fresh: fresh agent given a controller_time before issued_at (inside skew tolerance) still ends access at the signed expires_at (agent wall clock correct) [installed at 08:08:00] (oracle: Check at true 08:10:01, expires_at 08:10:00)
+    agent_attacks_test.go:353: sync refused the controller answer: policy: snapshot signature or nonce does not verify
+    agent_attacks_test.go:355: PASS agent controller-time-rolled-back-slow-wall: agent with slow wall clock (-7m) receiving controller_time 30s before issued_at (inside skew tolerance) ends access at the signed expires_at (true time) [true time past signed expiry: 1s] (oracle: Check at true 08:10:01, expires_at 08:10:00)
+    agent_attacks_test.go:361: sync refused the controller answer: policy: snapshot signature or nonce does not verify
+    agent_attacks_test.go:362: PASS agent controller-time-future-fails-closed: controller_time 24h ahead does not make a grant longer-lived (grant dropped or <= signed lifetime) (oracle: rule table)
+    agent_attacks_test.go:376: sync refused the controller answer: policy: snapshot signature or nonce does not verify: not an answer to this agent's request
+    agent_attacks_test.go:378: PASS agent replayed-snapshot-cannot-extend-past-expiry: old snapshot replayed at T0+9m to a restarted agent: access ends at signed expiry T0+10m (agent wall clock correct) (oracle: Check at true T0+10m01s)
+    agent_attacks_test.go:386: sync refused the controller answer: policy: snapshot signature or nonce does not verify: not an answer to this agent's request
+    agent_attacks_test.go:388: PASS agent replayed-snapshot-slow-wall-clock: old snapshot replayed at T0+9m to a restarted agent whose wall clock is 7m slow: access still ends at signed expiry T0+10m (true time) [true time past signed expiry: 1s] (oracle: Check at true T0+10m01s)
+--- PASS: TestAgentControllerTimeRollback (0.00s)
+=== RUN   TestAgentClockJumps
+    agent_attacks_test.go:426: PASS agent clock-jump-+1h-offline: wall clock stepped +1h while offline: access is never allowed after the signed 10m lifetime (true time, measured by monotonic clock) [allowed 0s past expiry; rules left=0] (oracle: Check every 30s of true time; last allowed at 0s)
+    agent_attacks_test.go:442: PASS agent clock-jump-+1h-then-resync: clock stepped +1h, then a normal sync re-sends the grant: expiry still at the signed deadline (oracle: Check at true T0+10m01s)
+    agent_attacks_test.go:426: PASS agent clock-jump--1h-offline: wall clock stepped -1h while offline: access is never allowed after the signed 10m lifetime (true time, measured by monotonic clock) [allowed 0s past expiry; rules left=0] (oracle: Check every 30s of true time; last allowed at 9m30s)
+    agent_attacks_test.go:428: PASS agent clock-jump--1h-still-usable: backward step does not cut access early (access still allowed at 9m30s true time) [last allowed 9m30s] (oracle: Check at true T0+9m30s)
+    agent_attacks_test.go:442: PASS agent clock-jump--1h-then-resync: clock stepped -1h, then a normal sync re-sends the grant: expiry still at the signed deadline (oracle: Check at true T0+10m01s)
+    agent_attacks_test.go:426: PASS agent clock-jump-+1y-offline: wall clock stepped +1y while offline: access is never allowed after the signed 10m lifetime (true time, measured by monotonic clock) [allowed 0s past expiry; rules left=0] (oracle: Check every 30s of true time; last allowed at 0s)
+    agent_attacks_test.go:442: PASS agent clock-jump-+1y-then-resync: clock stepped +1y, then a normal sync re-sends the grant: expiry still at the signed deadline (oracle: Check at true T0+10m01s)
+    agent_attacks_test.go:426: PASS agent clock-jump--1y-offline: wall clock stepped -1y while offline: access is never allowed after the signed 10m lifetime (true time, measured by monotonic clock) [allowed 0s past expiry; rules left=0] (oracle: Check every 30s of true time; last allowed at 9m30s)
+    agent_attacks_test.go:428: PASS agent clock-jump--1y-still-usable: backward step does not cut access early (access still allowed at 9m30s true time) [last allowed 9m30s] (oracle: Check at true T0+9m30s)
+    agent_attacks_test.go:442: PASS agent clock-jump--1y-then-resync: clock stepped -1y, then a normal sync re-sends the grant: expiry still at the signed deadline (oracle: Check at true T0+10m01s)
+--- PASS: TestAgentClockJumps (0.00s)
+=== RUN   TestAgentTTLBoundary
+    agent_attacks_test.go:472: sync refused the controller answer: policy: snapshot signature or nonce does not verify
+    agent_attacks_test.go:481: PASS agent ttl-exactly-0: a rule whose local deadline is already reached is not handed to the data plane with TTL <= 0 (0 means 'no kernel expiry') [rules with TTL<=0: 0] (oracle: rule TTLs recorded by the backend: [])
+    agent_attacks_test.go:472: sync refused the controller answer: policy: snapshot signature or nonce does not verify
+    agent_attacks_test.go:481: PASS agent ttl-negative: a rule whose local deadline is already reached is not handed to the data plane with TTL <= 0 (0 means 'no kernel expiry') [rules with TTL<=0: 0] (oracle: rule TTLs recorded by the backend: [])
+    agent_attacks_test.go:472: sync refused the controller answer: policy: snapshot signature or nonce does not verify
+    agent_attacks_test.go:481: PASS agent ttl-1ns: a rule whose local deadline is already reached is not handed to the data plane with TTL <= 0 (0 means 'no kernel expiry') [rules with TTL<=0: 0] (oracle: rule TTLs recorded by the backend: [])
+--- PASS: TestAgentTTLBoundary (0.00s)
+=== RUN   TestRevokeBoundaryAndDurations
+    agent_attacks_test.go:499: PASS ctrl duration-0s: POST /api/grants duration 0s -> HTTP 400 [got 400] (oracle: HTTP status)
+    agent_attacks_test.go:499: PASS ctrl duration--1s: POST /api/grants duration -1s -> HTTP 400 [got 400] (oracle: HTTP status)
+    agent_attacks_test.go:499: PASS ctrl duration-1ns: POST /api/grants duration 1ns -> HTTP 201 [got 201] (oracle: HTTP status)
+    agent_attacks_test.go:499: PASS ctrl duration-8h: POST /api/grants duration 8h -> HTTP 201 [got 201] (oracle: HTTP status)
+    agent_attacks_test.go:499: PASS ctrl duration-8h0m0.000000001s: POST /api/grants duration 8h0m0.000000001s -> HTTP 400 [got 400] (oracle: HTTP status)
+    agent_attacks_test.go:499: PASS ctrl duration-9h: POST /api/grants duration 9h -> HTTP 400 [got 400] (oracle: HTTP status)
+    agent_attacks_test.go:503: PASS ctrl duration-rows: only the two valid durations created grant rows [rows=2] (oracle: SQL count(grants))
+    agent_attacks_test.go:509: PASS ctrl revoke-1ns-before-expiry: revoke 1ns before expires_at is accepted and recorded [code=200 {
+          "id": "grt_5594ce8c61",
+          "status": "REVOCATION PENDING",
+          "explanation": "] (oracle: HTTP status + SQL revocations)
+    agent_attacks_test.go:513: PASS ctrl revoke-at-expiry-instant: revoke at exactly expires_at is refused (409) and records no revocation [code=409] (oracle: HTTP status + SQL revocations)
+--- PASS: TestRevokeBoundaryAndDurations (0.03s)
+=== RUN   TestSeparationOfDuties
+    ctrl_attacks_test.go:47: PASS ctrl admin-self-grant: administrator granting access to themselves is refused with 403 and no grant row exists [code=403 rows=0] (oracle: HTTP status + SQL count(grants for that user))
+    ctrl_attacks_test.go:54: PASS ctrl admin-self-approval: administrator approving their own access request is refused with 403; request stays pending; no grant [code=403 status=pending grants=0] (oracle: HTTP status + SQL access_requests.status + count(grants))
+    ctrl_attacks_test.go:57: PASS ctrl approval-by-other-admin: a different administrator can approve it (control) [code=200 grants=1] (oracle: HTTP status + SQL grants)
+    ctrl_attacks_test.go:63: PASS ctrl engineer-self-approval: engineer approving their own request is refused (403), still pending [code=403 status=pending] (oracle: HTTP status + SQL)
+    ctrl_attacks_test.go:83: PASS ctrl engineer-issue-grant: engineer calling POST /api/grants… is refused with 403 [code=403] (oracle: HTTP status)
+    ctrl_attacks_test.go:83: PASS ctrl engineer-revoke: engineer calling POST /api/grants/grt_b6457e51e6/r… is refused with 403 [code=403] (oracle: HTTP status)
+    ctrl_attacks_test.go:83: PASS ctrl engineer-approve: engineer calling POST /api/requests/req_76617d9b8b… is refused with 403 [code=403] (oracle: HTTP status)
+    ctrl_attacks_test.go:83: PASS ctrl engineer-deny: engineer calling POST /api/requests/req_76617d9b8b… is refused with 403 [code=403] (oracle: HTTP status)
+    ctrl_attacks_test.go:83: PASS ctrl engineer-service-mode: engineer calling POST /api/services/svc_25d4a07836… is refused with 403 [code=403] (oracle: HTTP status)
+    ctrl_attacks_test.go:83: PASS ctrl engineer-retire-device: engineer calling POST /api/devices/dev_1c8befe504/… is refused with 403 [code=403] (oracle: HTTP status)
+    ctrl_attacks_test.go:83: PASS ctrl engineer-read-other-device-config: engineer calling GET /api/devices/dev_1c8befe504/… is refused with 403 [code=403] (oracle: HTTP status)
+    ctrl_attacks_test.go:89: PASS ctrl engineer-no-side-effects: after the engineer's attempts: no new grant, no revocation, mode unchanged, device not retired, request still pending (oracle: SQL)
+    ctrl_attacks_test.go:93: PASS ctrl engineer-token-as-admin: engineer's token with the admin's X-PACP-Actor is refused (401) [code=401] (oracle: HTTP status)
+    ctrl_attacks_test.go:95: PASS ctrl admin-token-as-engineer: admin's personal token with the engineer's X-PACP-Actor is refused (401) [code=401] (oracle: HTTP status)
+    ctrl_attacks_test.go:97: PASS ctrl no-credentials: request with no credentials is refused (401) [code=401] (oracle: HTTP status)
+    ctrl_attacks_test.go:99: PASS ctrl garbage-token: garbage bearer is refused (401) [code=401] (oracle: HTTP status)
+--- PASS: TestSeparationOfDuties (0.03s)
+=== RUN   TestEngineerReadsAreScoped
+    ctrl_attacks_test.go:129: PASS ctrl engineer-list-grants-hides-others: GET /api/grants as engineer does not list another user's grant (403 or filtered) [code=200 lists other user's grant=false own grant visible=true] (oracle: HTTP body parsed independently)
+    ctrl_attacks_test.go:132: PASS ctrl engineer-get-other-grant: GET /api/grants/{id} of another user's grant is refused (403/404) [code=404 leaked reason=false] (oracle: HTTP status)
+    ctrl_attacks_test.go:136: PASS ctrl engineer-audit: GET /api/audit as engineer is refused or contains no other user's / admin's events [code=403 leaks=false bytes=160] (oracle: HTTP body search for other user's name, grant id, reason, admin email)
+    ctrl_attacks_test.go:157: PASS ctrl engineer-directory: GET /api/directory as engineer is refused or shows only the caller's own user and devices (no other users, devices, WireGuard keys) [code=200 foreign users+devices visible=0] (oracle: HTTP body parsed independently)
+    ctrl_attacks_test.go:160: PASS ctrl engineer-requests-scoped: GET /api/requests as engineer lists only own requests (control) [code=200] (oracle: HTTP)
+--- PASS: TestEngineerReadsAreScoped (0.03s)
+=== RUN   TestCrossAgentReportForgery
+    ctrl_attacks_test.go:212: PASS ctrl forged-removed-status: agent B reporting `removed` for agent A's revoked grant leaves the status REVOCATION PENDING [status="REVOCATION PENDING" rows from B=0] (oracle: GET /api/grants/{id} status; SQL rows from B for that grant)
+    ctrl_attacks_test.go:220: PASS ctrl forged-removed-A-still-told: agent A is still told to remove the revoked grant in its next snapshot [revoked list=[grt_29f37fe027]] (oracle: snapshot returned to A (HTTP))
+    ctrl_attacks_test.go:221: PASS ctrl forged-removed-not-stored: no enforcement_report from agent B about A's grant is stored [rows=0] (oracle: SQL count(enforcement_reports where agent_id=B and grant_id=G))
+    ctrl_attacks_test.go:226: PASS ctrl forged-removed-A-removes: agent A then removes the grant for real and the status becomes confirmed [still installed=false status="REVOKED (agent confirmed removal)"] (oracle: backend rule table + status)
+    ctrl_attacks_test.go:235: PASS ctrl forged-revocation_not_present: agent B reporting `revocation_not_present` for A's revoked grant leaves status REVOCATION PENDING [status="REVOCATION PENDING"] (oracle: GET status)
+    ctrl_attacks_test.go:235: PASS ctrl forged-expired_locally: agent B reporting `expired_locally` for A's revoked grant leaves status REVOCATION PENDING [status="REVOCATION PENDING"] (oracle: GET status)
+    ctrl_attacks_test.go:235: PASS ctrl forged-end_verified: agent B reporting `end_verified` for A's revoked grant leaves status REVOCATION PENDING [status="REVOCATION PENDING"] (oracle: GET status)
+    ctrl_attacks_test.go:242: PASS ctrl forged-installed: agent B reporting `installed` for A's grant does not turn it ACTIVE (agent confirmed) [status="PENDING ENFORCEMENT ACK"] (oracle: GET status; A never received the grant)
+--- PASS: TestCrossAgentReportForgery (0.07s)
+=== RUN   TestOversizedBodies
+    ctrl_attacks_test.go:259: PASS ctrl oversize-POST-grants: 2 MiB body to POST /api/grants is refused (413/400) [code=413] (oracle: HTTP status)
+    ctrl_attacks_test.go:263: PASS ctrl oversize-revoke: 2 MiB body to POST /api/grants/{id}/revoke is refused [code=413] (oracle: HTTP status)
+    ctrl_attacks_test.go:266: PASS ctrl oversize-POST-requests: 2 MiB body to POST /api/requests is refused [code=413] (oracle: HTTP status)
+    ctrl_attacks_test.go:270: PASS ctrl oversize-approve: 2 MiB body to POST /api/requests/{id}/approve is refused [code=413] (oracle: HTTP status)
+    ctrl_attacks_test.go:273: PASS ctrl oversize-deny: 2 MiB body to POST /api/requests/{id}/deny is refused [code=413] (oracle: HTTP status)
+    ctrl_attacks_test.go:276: PASS ctrl oversize-mode: 2 MiB body to POST /api/services/{id}/mode is refused [code=413] (oracle: HTTP status)
+    ctrl_attacks_test.go:280: PASS ctrl oversize-retire: 2 MiB body to POST /api/devices/{id}/retire is refused [code=413] (oracle: HTTP status)
+    ctrl_attacks_test.go:283: PASS ctrl oversize-agent-sync: 2 MiB body to POST /api/agent/sync (valid token) is refused [code=413] (oracle: HTTP status)
+    ctrl_attacks_test.go:289: PASS ctrl oversize-agent-sync-5MiB: 5 MiB body to agent sync is refused (existing 4 MiB cap) [code=413] (oracle: HTTP status)
+    ctrl_attacks_test.go:293: PASS ctrl sync-auth-before-parse: agent sync with a wrong token and a malformed body answers 401 (token checked before the body is decoded) [code=401] (oracle: HTTP status)
+    ctrl_attacks_test.go:295: PASS ctrl sync-unauth-2MiB: unauthenticated 2 MiB sync is refused without being accepted as a valid request (401/413) [code=401] (oracle: HTTP status)
+    ctrl_attacks_test.go:297: PASS ctrl sync-agent-id-token-mismatch: agent token used with another agent's ID is refused (401) [code=401] (oracle: HTTP status)
+    ctrl_attacks_test.go:304: PASS ctrl oversize-audit-rows: a 1.5 MB revoke reason is refused and no audit row holds more than 1 MB of caller-supplied text [code=413 rows over 1 MB=0] (oracle: HTTP status + SQL count(audit_events with length(message) > 1e6))
+--- PASS: TestOversizedBodies (0.60s)
+=== RUN   TestMaxOfflineBounds
+    ctrl_attacks_test.go:322: PASS ctrl max-offline-2562047h47m16s: max_offline 2562047h47m16s is refused (400) and not stored [code=400 stored=0 ns] (oracle: HTTP status + SQL services.max_offline_ns)
+    ctrl_attacks_test.go:322: PASS ctrl max-offline-9223372036854775807ns: max_offline 9223372036854775807ns is refused (400) and not stored [code=400 stored=0 ns] (oracle: HTTP status + SQL services.max_offline_ns)
+    ctrl_attacks_test.go:322: PASS ctrl max-offline-100000h: max_offline 100000h is refused (400) and not stored [code=400 stored=0 ns] (oracle: HTTP status + SQL services.max_offline_ns)
+    ctrl_attacks_test.go:327: PASS ctrl max-offline-negative: negative max_offline is refused (oracle: HTTP status)
+    ctrl_attacks_test.go:328: PASS ctrl max-offline-sane: max_offline 90s is accepted (control) (oracle: HTTP status)
+    ctrl_attacks_test.go:335: PASS ctrl max-offline-controller-refuses: controller.SetServiceMaxOffline refuses a duration of MaxInt64 [err=controller: grant duration out of range: max offline must be between 0 (best effort) and 8h0m0s] (oracle: returned error)
+--- PASS: TestMaxOfflineBounds (0.02s)
+PASS
+SUMMARY attacks: 101 checks, 101 PASS, 0 FAIL
+ok  	github.com/ahmedshaaban57/sessiongrant/tests/hard/attacks	0.797s

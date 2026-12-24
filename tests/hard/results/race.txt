@@ -1,0 +1,14 @@
+ok  	github.com/ahmedshaaban57/sessiongrant/cmd/pacp	8.695s
+ok  	github.com/ahmedshaaban57/sessiongrant/internal/agent	1.059s
+?   	github.com/ahmedshaaban57/sessiongrant/internal/clock	[no test files]
+ok  	github.com/ahmedshaaban57/sessiongrant/internal/controller	2.912s
+ok  	github.com/ahmedshaaban57/sessiongrant/internal/demo	1.960s
+ok  	github.com/ahmedshaaban57/sessiongrant/internal/enforce	76.584s
+ok  	github.com/ahmedshaaban57/sessiongrant/internal/httpapi	3.415s
+ok  	github.com/ahmedshaaban57/sessiongrant/internal/oidcauth	3.319s
+?   	github.com/ahmedshaaban57/sessiongrant/internal/oidcauth/oidctest	[no test files]
+?   	github.com/ahmedshaaban57/sessiongrant/internal/policy	[no test files]
+?   	github.com/ahmedshaaban57/sessiongrant/internal/sim	[no test files]
+ok  	github.com/ahmedshaaban57/sessiongrant/internal/store	1.581s
+?   	github.com/ahmedshaaban57/sessiongrant/internal/tlsutil	[no test files]
+?   	github.com/ahmedshaaban57/sessiongrant/internal/wglab	[no test files]

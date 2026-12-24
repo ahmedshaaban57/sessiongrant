@@ -1,0 +1,50 @@
+# pacp controller as a systemd service (Linux).
+# Install with packaging/systemd/install.sh, or by hand: see packaging/systemd/README.md.
+# First start seeds /var/lib/pacp (database, demo identities, HTTPS certificate, seed.json).
+# Settings: /etc/pacp/pacp.env (PACP_ADDR, PACP_URL, PACP_TLS_HOSTS).
+[Unit]
+Description=pacp controller (identity-based private access control plane)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pacp
+Group=pacp
+Environment=PACP_ADDR=127.0.0.1:8443
+Environment=PACP_URL=https://127.0.0.1:8443
+Environment=PACP_TLS_HOSTS=
+EnvironmentFile=-/etc/pacp/pacp.env
+StateDirectory=pacp
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/pacp
+UMask=0077
+ExecStartPre=/bin/sh -c 'test -f /var/lib/pacp/pacp.db || exec /usr/local/bin/pacp seed -db /var/lib/pacp/pacp.db -out /var/lib/pacp/seed.json -tls-dir /var/lib/pacp/tls -tls-hosts "$$PACP_TLS_HOSTS" -url "$$PACP_URL"'
+ExecStart=/usr/local/bin/pacp serve -db /var/lib/pacp/pacp.db -tls-dir /var/lib/pacp/tls -addr ${PACP_ADDR}
+Restart=on-failure
+RestartSec=2
+
+# Hardening: the controller only needs its state directory and TCP sockets.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
