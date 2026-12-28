@@ -466,6 +466,19 @@ How it was made, in order:
 - **The type:** a **squash merge**, so the 4 commits entered master as one.
 - **The lesson:** while a PR is open it can still be reviewed, and that is the cheapest time to find a mistake.
 
+### Step 30: a second public version, and a private way to report problems (28 December)
+
+- **What:** `v0.4.0-rc4`, which carries the fix from step 29. The first public version, `rc3`, was built before that fix.
+- **How:** the documentation first, then the public copy, then the files are built from exactly that copy. The owner publishes the
+  release by hand, as in step 13.
+- **Why not replace the file inside `rc3`?** Someone may already have downloaded it. One version number must always mean one file,
+  or nobody can tell what they are running. So a change gets a new number, and the old release stays as it was.
+- **Why does no code go in between building and publishing?** GitHub puts the tag on the newest commit at the moment of publishing.
+  If something had gone in after the build, the tag would point at code the file does not contain.
+- **Reporting a security problem:** the owner turned on **Private vulnerability reporting** in the repo's settings. A **Report a
+  vulnerability** button then appears under **Security**, and only the owner sees the report.
+- **Why not an ordinary issue?** An issue is public, so an attacker would read about the problem before it is fixed.
+
 ## Part three: quick questions
 
 **Why so many red marks?** Two causes that are not the code: macOS machines cancelled by GitHub before starting, and tests

@@ -486,7 +486,7 @@ it blocks a little too much until the server answers.
 **What is left?** This protection starts with the gateway's program. It is missing between the machine starting and the program
 starting, and before the gateway's first ever contact with the server. The test confirms the first case openly.
 
-**Keep in mind:** this fix is in the code but not in the `v0.4.0-rc3` download, which was built before it.
+**Which download has it?** `v0.4.0-rc4` and later. `v0.4.0-rc3` was built before this fix. It takes effect on Linux only.
 
 **The lesson:** test the real thing, not an imitation. The imitation passed while the systemd service was saving nothing.
 
