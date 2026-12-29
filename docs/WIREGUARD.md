@@ -127,8 +127,8 @@ namespace changes.
 ## Not done
 
 - IPv6, UDP services, and service CIDRs (only IPv4 TCP host:port).
-- The kernel WireGuard module was used in the break-out lab, between four virtual
-  machines (last on 2026-12-29). The suites above use wireguard-go; the code path is the
+- The kernel WireGuard module was used between virtual machines: the break-out lab, and a gateway in
+  Docker on a bad network (last on 2026-12-29). The suites above use wireguard-go; the code path is the
   same wgctrl API.
 - Without the `pacp-guard` service, the block on fronted services starts with the agent, so it is missing between boot and agent start. In
   any setup it is missing before the first ever sync, and after a reboot if `pacp-fronted.json` could not be written (the agent reports

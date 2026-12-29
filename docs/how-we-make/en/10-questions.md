@@ -173,8 +173,8 @@ the decision, and the screen says so.
 Its firewall is completely different (WFP) and needs separate work.
 
 **Was it tried on a real network?**
-No. The closest we came is 4 virtual machines, each with its own kernel, with real WireGuard and a real firewall between them. All
-four ran on one computer, not on a company network.
+No. The closest we came is 4 virtual machines, each with its own kernel, with real WireGuard and a real firewall between them. We
+also gave their link delay, 20% loss and cuts. All of them ran on one computer, not on a company network.
 
 **Could a company use it tomorrow?**
 Not yet. The two main reasons: no outside security review, and no trial between separate computers on a

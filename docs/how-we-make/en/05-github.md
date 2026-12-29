@@ -487,6 +487,11 @@ How it was made, in order:
 - **Why 0.5 and not 0.4?** Because there are new features, not only fixes.
 - **Merging and publishing:** the owner's decision. This was written before them.
 
+### Step 32: a small PR after the release (29 December)
+
+- **What:** the gateway-in-Docker file and the results of [step 46](04-the-story.md), on a branch called `close-gaps`.
+- **Why no new version?** The program did not change. The download on the Releases page stays the same.
+
 ## Part three: quick questions
 
 **Why so many red marks?** Two causes that are not the code: macOS machines cancelled by GitHub before starting, and tests

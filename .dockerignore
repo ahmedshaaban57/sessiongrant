@@ -9,3 +9,5 @@ results
 *.md
 !packaging/**
 *.signing-key
+# a gateway file is a secret
+packaging/docker/gateway

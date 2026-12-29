@@ -5,8 +5,8 @@ Stating your limits before anyone asks is part of defending a project. This is t
 
 ## A. Needed before real work depends on it
 
-- **Not tried between separate computers on a real network.** The closest was 4 virtual machines on one computer
-  ([step 37](04-the-story.md)).
+- **Not tried between separate computers on a real network.** The closest was virtual machines on one computer
+  ([step 37](04-the-story.md)), also with delay, loss and cuts ([step 46](04-the-story.md)).
   - One Linux machine as the gateway, one laptop, and the ready file from **Setup** **(suggested)**.
 - **No outside security review.** Whoever wrote the code also wrote the tests.
   - A specialist's penetration test **(suggested)**. `SECURITY.md` says how to report a problem.
@@ -45,7 +45,6 @@ which limits attempts.
 - **macOS was not run on this version.** The program is only built for it.
 - **Tests on GitHub start by hand.** The same tests run on a cloud machine before each version.
 - **The files are not code-signed**, so Windows warns the first time. A signing certificate costs money.
-- **Real WireGuard inside Docker** was not tried. As a systemd service it was.
 
 ## Suggested order for whoever continues
 

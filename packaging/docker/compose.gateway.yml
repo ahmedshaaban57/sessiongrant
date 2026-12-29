@@ -1,0 +1,24 @@
+# A REAL gateway in Docker, on a Linux machine that has the kernel's WireGuard.
+# It needs the host's network, because it works on the host's WireGuard
+# interface and firewall. Steps: packaging/docker/README.md.
+#
+#   docker compose -f packaging/docker/compose.gateway.yml up -d
+services:
+  gateway:
+    build: ../..
+    image: pacp:local
+    command: ["agent", "-wg-iface", "wg0"]
+    network_mode: host
+    user: "0:0"                   # NET_ADMIN only works for root in a container
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]          # change WireGuard peers and firewall rules, nothing else
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    environment:
+      PACP_BACKEND: wireguard
+      PACP_SEED: /data/gateway.json
+      # On the host's network this must stay on 127.0.0.1: the API has no password.
+      PACP_AGENT_LISTEN: 127.0.0.1:8081
+    volumes:
+      - ${PACP_GATEWAY_DIR:-./gateway}:/data   # gateway.json, and the list of protected services
+    restart: unless-stopped

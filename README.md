@@ -102,6 +102,8 @@ Also checked on this version (29 December 2026):
 - Every page and button in real Chrome: 64 of 64, and again 64 of 64 with the Windows program running under Wine.
 - The log's chain and an encrypted backup judged by Python and the official `age` program: 9 of 9.
 - Four virtual machines with their own kernels, kernel WireGuard and a user who tries to break out: 24 of 24, and 12 of 12 with power cuts.
+- A real gateway in Docker on a machine of its own, a bad network (20% loss, cuts), and its clock moved an hour: 41 of 41.
+- Windows 11, real clicks in Chrome: sign in, give, revoke while cut off, ask, approve, add a gateway, log: all passed.
 
 The first run of the suite found 8 real bugs (36 failing checks); each was fixed and the whole suite re-run.
 Measured on Linux: revoke → traffic blocked in 0.83–0.98 s; strict mode (6 s offline limit) closes access 6.0–6.3 s
@@ -127,8 +129,8 @@ Run it yourself on Linux as root: `make hard`.
   puts the block back before the network starts, even if the controller is
   unreachable. Without them it returns when the agent starts, and before the
   agent's first ever sync it is not there.
-- **Mostly tested with userspace wireguard-go.** The kernel WireGuard module is used only in the
-  break-out lab, between four virtual machines on one computer. No test ran between separate computers on a real network. Re-adding a removed peer can take about 15 s before the client re-handshakes ([docs/WIREGUARD.md](docs/WIREGUARD.md)).
+- **Mostly tested with userspace wireguard-go.** The kernel WireGuard module is used only between
+  virtual machines on one computer, also with delay, loss and cuts on the link. No test ran between separate computers on a real network. Re-adding a removed peer can take about 15 s before the client re-handshakes ([docs/WIREGUARD.md](docs/WIREGUARD.md)).
 - **SQLite, one controller.** No Postgres, no clustering.
 - **The log shows changes, it does not prevent them.** Deleting the newest entries shows only against a saved head line, and
   whoever holds the signing key can write a new log ([docs/SIGNING_KEY.md](docs/SIGNING_KEY.md)).

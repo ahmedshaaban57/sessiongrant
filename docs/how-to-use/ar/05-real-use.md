@@ -78,7 +78,7 @@ docker compose up -d
 sudo packaging/systemd/install.sh
 ```
 
-الاتنين بيشغّلوا البوّاب بالمحاكاة. WireGuard الحقيقي اتجرب كخدمة systemd على Ubuntu 24.04، وخطواته في [README بتاع systemd](../../../packaging/systemd/README.md). جوه Docker **ماتجربش**.
+الاتنين بيشغّلوا البوّاب بالمحاكاة. للمنع الحقيقي امشي على [README بتاع systemd](../../../packaging/systemd/README.md) أو [README بتاع Docker](../../../packaging/docker/README.md). الاتنين اتجربوا على Ubuntu 24.04.
 
 ## السجل زي ما اتكتب؟
 

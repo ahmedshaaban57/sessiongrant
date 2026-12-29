@@ -23,4 +23,5 @@ The choices behind the program and why they were made. Missing numbers were abou
 | D26 | v0.5.0 | Replacing the signing key closes all access, with no period in which both keys work. | The key is replaced when it may be stolen; a period with both would keep the thief's key useful. |
 | D27 | v0.5.0 | A pending request ends after 24 hours. | An old request approved by mistake opens a door nobody needs any more. |
 | D28 | v0.5.0 | Left out: UDP and IPv6, a standby gateway, Postgres, notifications, session recording, device health checks, rate limiting, an Arabic interface. | Each belongs to a different product or needs its own round of real tests; the reasons are in docs/how-we-make (chapter 11). |
+| D29 | after v0.5.0 | A real gateway in Docker uses the host's network and only `NET_ADMIN`; WireGuard stays on the host. | The rules must be in the kernel that forwards the traffic. A container network of its own would hide it from them. |
 

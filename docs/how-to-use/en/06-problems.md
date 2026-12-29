@@ -10,6 +10,7 @@
 | "No contact with the server" | The server stopped | The same. What you see is old data |
 | "That email and token do not match" | Token copied incompletely, or from an old folder | Copy it again from `pacp-data/seed.json`, without quotes |
 | Stuck on **Pending** or **Revoke pending** | The gateway isn't answering | Look for **Out of contact** on **Setup** (**Network** for engineers). If you did exercise 4, reconnect it |
+| Access was revoked and given again, and does not connect at once | WireGuard on the device takes up to about 15 seconds to notice | Wait, then try again |
 | No **Give access** button | You are signed in as an engineer | That is correct; engineers have **Ask for access** |
 | No Approve button on a request | It is your own | Another administrator must decide |
 | A service opens from a device with no access | On Windows blocking is **simulated** | Real blocking is on Linux only |

@@ -149,7 +149,7 @@ choices; no code changed.
 - **Docker**: one container for the controller, one for the agent.
 - **systemd**: two background services with permissions cut to the minimum.
 
-Both run the agent in simulation. WireGuard inside Docker is **untested**; as a systemd service it was tried much later, in step 41.
+Both run the agent in simulation. Real WireGuard came much later: as a systemd service in step 41, inside Docker in step 46.
 
 ## 16 December: signing in with a company account
 
@@ -547,5 +547,22 @@ If they still pass, the bug got through.
 - **Upgrade:** data from the real `v0.4.0-rc4` opened in the new version, with access, people and log unchanged.
 - **A second opinion:** the official `age` program opened the encrypted backup, and a Python script checked the log's chain without our code.
 - **Random input:** 13 fuzz targets, about 2.4 million attempts, no crash.
+
+### Step 46: after publishing, the rest of the "never tried" list
+
+- **Real WireGuard inside Docker.** The gateway in a container, on a virtual machine with its own kernel. It needed a compose file of its
+  own (`compose.gateway.yml`), and the test showed a trap: Docker can block forwarded traffic, so given access did not connect. Nothing
+  was opened by it, and the Docker README has the two rules that fix it.
+- **A bad network.** We gave the link delay, 5% and then 20% loss, packets out of order and repeated, and cut it again and again. The page
+  never said "revoked and confirmed" while the gateway still held the access.
+- **A laptop that changes its address**, like going from Wi-Fi to a phone. The access goes on.
+- **A wrong clock.** We moved the gateway's clock one hour back while it was cut off. The access still ended after its two minutes. One
+  hour forward closed it early, which is the safe side.
+- **Real Windows.** On a Windows 11 laptop, with real clicks in Chrome: sign in, give, cut, revoke, ask, approve, add a gateway, log. All passed.
+
+The virtual machine test has 41 checks and all pass. Two first failed because of the test itself: it expected too much of a very bad
+link, and it did not wait the 15 seconds WireGuard needs after a revoke.
+
+**What is still not proven:** all of this ran on one computer. Real cables, routers and Wi-Fi can surprise.
 
 Next: [5. Everything done on GitHub](05-github.md)

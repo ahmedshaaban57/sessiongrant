@@ -70,9 +70,9 @@ pacp agent -gateway gateway-plant-2.json
 
 ## Keep it running in the background
 
-`docker compose up -d`, or `sudo packaging/systemd/install.sh` for systemd services. Both run the simulated gateway. Real
-WireGuard was tested as a systemd service on Ubuntu 24.04; the steps are in the
-[systemd README](../../../packaging/systemd/README.md). Inside Docker it is **untested**.
+`docker compose up -d`, or `sudo packaging/systemd/install.sh` for systemd services. Both run the simulated gateway.
+For real blocking, follow the [systemd README](../../../packaging/systemd/README.md) or the
+[Docker README](../../../packaging/docker/README.md). Both were tested on Ubuntu 24.04.
 
 ## Is the log still as it was written?
 

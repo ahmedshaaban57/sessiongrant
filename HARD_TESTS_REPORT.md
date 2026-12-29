@@ -39,6 +39,8 @@ The two skips are the ones explained below.
 | Log chain and encrypted backup judged by Python and `age` v1.4.0 (`tests/hard/files/check.py`) | 9 of 9 |
 | Break-out lab: four virtual machines with their own kernels (emulated CPU, kernel WireGuard) | 24 of 24, and 12 of 12 with power cuts |
 | Docker smoke test; systemd smoke test; a real gateway as a systemd service | 8 of 8; 13 of 13; 9 of 9 |
+| Real gateway in Docker on a virtual machine, kernel WireGuard; netem delay, loss, reordering and cuts; clock moved an hour each way (`run_network.py`, kept in the private development repository) | 41 of 41: 32 in one full run, the 9 clock checks in a second run after a mistake in the test was fixed |
+| Windows 11 (build 26300), Chrome 159, real clicks on separate data, simulated blocking | all 8 steps |
 | Fuzzing, 13 targets | about 2.4 million inputs, 0 crashes |
 | Planted bugs (`tests/hard/mutation/run.py`) | 370: 338 caught, 32 without any effect (`equivalent.txt` says why), 0 missed |
 | Data of the released v0.4.0-rc4 opened in this version | access, people and log unchanged; revoke confirmed |

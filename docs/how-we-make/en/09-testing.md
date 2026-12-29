@@ -74,6 +74,8 @@ Also: `go test -race` found 0 problems. 13 fuzz targets took about 2.4 million r
 | Docker | 8 of 8 |
 | systemd: server and simulated gateway | 13 of 13 |
 | systemd: real gateway on a machine of its own | 9 of 9 |
+| Docker: real gateway, bad network, wrong clock ([step 46](04-the-story.md)) | 41 of 41 |
+| Real Windows 11, real clicks in Chrome | all 8 steps |
 | Known security problems in the libraries (`govulncheck`) | none |
 
 ## Measurements
@@ -112,10 +114,11 @@ other 32 change nothing in what the program does, and `equivalent.txt` gives the
 ## Limits of the testing
 
 - The same author wrote the code and the tests. Independent oracles reduce that problem; they do not remove it.
-- The kernel's own WireGuard was used only in the 4-machine lab ([step 37](04-the-story.md)). The other tests use wireguard-go.
+- The kernel's own WireGuard was used only in the virtual machines ([step 37](04-the-story.md)). The other tests use wireguard-go.
 - Those 4 machines are virtual, on one computer. Separate computers on a real network have not been tried.
 - The 4-machine lab ran again after every fix, the last time on `v0.5.0` (29 December).
-- Wine is not Windows. The new version has not run on a real Windows computer, and macOS was not tried at all.
+- On real Windows we tried the main steps by clicking, not all 64 checks; those ran on Wine. macOS was not tried at all.
+- The bad network was made by software (`netem`) between virtual machines. It is not a real router, cable or Wi-Fi.
 - Another 12 checks cover restarts: they cut the gateway machine's power and boot it again with the server unreachable. All passed,
   but not all are "an attack was blocked". One confirms a known limit: the "only through the tunnel" rule is not there before the
   gateway's program starts. (For that moment there is now a service of its own, `pacp-guard`.)
