@@ -492,6 +492,13 @@ How it was made, in order:
 - **What:** the gateway-in-Docker file and the results of [step 46](04-the-story.md), on a branch called `close-gaps`.
 - **Why no new version?** The program did not change. The download on the Releases page stays the same.
 
+### Step 33: one PR for `v0.6.0` (29 December)
+
+- **What:** UDP and IPv6, removing services and gateways, and the fixes from the review ([steps 47 to 49](04-the-story.md)), on one branch.
+- **Why together?** The review attacked the new code too, and some fixes touch the same files. Testing the parts apart would not test what is released.
+- **Why was the review not public at first?** It describes a hole in the version people are using. First the fix comes out, then the
+  explanation. This is called responsible disclosure.
+
 ## Part three: quick questions
 
 **Why so many red marks?** Two causes that are not the code: macOS machines cancelled by GitHub before starting, and tests
@@ -504,7 +511,7 @@ that never started from #25 on. The only real failure in the runs we reviewed wa
 
 **Draft or pre-release?** A draft is unpublished. A pre-release is published and marked not final.
 
-**How will the final version come out?** Try the rc, fix what is found, tag `v0.5.0`, publish without the pre-release mark.
+**How will the final version come out?** Try the rc, fix what is found, publish the final tag (that was `v0.5.0`) without the pre-release mark.
 GitHub then labels it **Latest**.
 
 **Why are old branches still there?** They were kept on purpose during the merge, as deleting one can close the PR built on it.

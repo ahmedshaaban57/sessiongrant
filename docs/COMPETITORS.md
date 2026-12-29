@@ -49,7 +49,7 @@ change does not move; a restore from backup never brings revoked access back; a 
 
 **Equal:** ask and approve, a reason on every access, sign-in through a company account (OIDC), encrypted backups, one program to install.
 
-**Behind:** real blocking on Linux gateways only, no outside security review, no apps, no standby gateway, one server, TCP over IPv4 only, never used in a real company.
+**Behind:** real blocking on Linux gateways only, no outside security review, no apps, no standby gateway, one server, never used in a real company.
 
 **Not competing on purpose:**
 

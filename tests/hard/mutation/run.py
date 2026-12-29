@@ -20,7 +20,11 @@ FILES = {  # file: packages whose tests must notice
     "internal/controller/replacekey.go": ["./internal/controller", "./cmd/pacp"],
     "internal/controller/signingkey.go": ["./internal/controller", "./cmd/pacp"],
     "internal/controller/restore.go": ["./internal/controller", "./cmd/pacp"],
-    "internal/store/auditchain.go": ["./internal/store"],
+    "internal/controller/remove.go": ["./internal/controller", "./internal/httpapi"],
+    "internal/svcaddr/svcaddr.go": ["./internal/svcaddr"],
+    "internal/store/remove.go": ["./internal/store", "./internal/controller"],
+    "internal/oidcauth/oidcauth.go": ["./internal/oidcauth", "./internal/httpapi"],
+    "internal/store/auditchain.go": ["./internal/store", "./internal/controller"],
     "internal/httpapi/gateways.go": ["./internal/httpapi"],
     "cmd/pacp/backup.go": ["./cmd/pacp"],
 }

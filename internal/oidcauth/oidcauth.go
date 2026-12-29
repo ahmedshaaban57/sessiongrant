@@ -16,7 +16,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -33,6 +35,7 @@ var (
 	ErrNonce           = fmt.Errorf("%w: ID token nonce does not match", ErrDenied)
 	ErrEmailUnverified = fmt.Errorf("%w: email not verified by the provider", ErrDenied)
 	ErrNoRole          = fmt.Errorf("%w: user is in no group allowed to sign in", ErrDenied)
+	ErrOffboarded      = fmt.Errorf("%w: this person was offboarded; an administrator can let them back in with a new token", ErrDenied)
 	ErrEmailTaken      = fmt.Errorf("%w: email belongs to a user already linked to another identity", ErrDenied)
 )
 
@@ -64,6 +67,8 @@ type Authenticator struct {
 	verifier *oidc.IDTokenVerifier
 	st       *store.Store
 	now      func() time.Time
+	mu       sync.Mutex
+	cleaned  time.Time // last cleanUp
 }
 
 // New discovers the provider at cfg.Issuer. ctx is also used for the
@@ -113,11 +118,26 @@ func (a *Authenticator) Begin(ctx context.Context) (authURL, state string, err e
 	now := a.now()
 	l := store.LoginState{State: random(), CodeVerifier: oauth2.GenerateVerifier(), Nonce: random(),
 		CreatedAt: now, ExpiresAt: now.Add(a.cfg.StateTTL)}
+	if err := a.cleanUp(ctx, now); err != nil {
+		return "", "", err
+	}
 	if err := a.st.InsertLoginState(ctx, l); err != nil {
 		return "", "", err
 	}
 	u := a.oauth.AuthCodeURL(l.State, oauth2.S256ChallengeOption(l.CodeVerifier), oidc.Nonce(l.Nonce))
 	return u, l.State, nil
+}
+
+// cleanUp deletes started sign-ins that nobody finished and sessions that ended
+// a month ago, at most once a minute.
+func (a *Authenticator) cleanUp(ctx context.Context, now time.Time) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if now.Sub(a.cleaned) < time.Minute {
+		return nil
+	}
+	a.cleaned = now
+	return a.st.PurgeExpiredAuth(ctx, now, 30*24*time.Hour)
 }
 
 // Finish completes a login from the callback's query values. browserState
@@ -203,22 +223,29 @@ type Outcome struct {
 //   - otherwise a new user is created.
 //
 // The role is recomputed from groups at every login. A user who drops from
-// admin to engineer has every live session revoked.
+// admin to engineer has every live session revoked. So has one who is in no
+// allowed group any more; that sign-in is refused.
 func (a *Authenticator) MapUser(ctx context.Context, c Claims) (Outcome, error) {
 	if c.Email == "" || !c.EmailVerified {
 		return Outcome{}, ErrEmailUnverified
 	}
-	role, err := a.RoleFor(c.Groups)
-	if err != nil {
-		return Outcome{}, err
-	}
 	now := a.now()
-	name := c.Name
+	id, err := a.st.IdentityBySubject(ctx, c.Issuer, c.Subject)
+	role, rerr := a.RoleFor(c.Groups)
+	if rerr != nil {
+		var out Outcome
+		if err == nil {
+			if out.SessionsRevoked, err = a.st.RevokeUserSessions(ctx, id.UserID, now); err != nil {
+				return out, err
+			}
+		}
+		return out, rerr
+	}
+	name := cleanName(c.Name)
 	if name == "" {
 		name = c.Email
 	}
 	var out Outcome
-	id, err := a.st.IdentityBySubject(ctx, c.Issuer, c.Subject)
 	switch {
 	case err == nil:
 		if out.User, err = a.st.GetUser(ctx, id.UserID); err != nil {
@@ -256,6 +283,11 @@ func (a *Authenticator) MapUser(ctx context.Context, c Claims) (Outcome, error) 
 	default:
 		return Outcome{}, err
 	}
+	if off, err := a.st.Offboarded(ctx, out.User.ID); err != nil {
+		return Outcome{}, err
+	} else if off {
+		return Outcome{}, ErrOffboarded
+	}
 	if out.User.Role != role || out.User.Name != name {
 		if out.User.Role != role {
 			out.PreviousRole = out.User.Role
@@ -271,4 +303,18 @@ func (a *Authenticator) MapUser(ctx context.Context, c Claims) (Outcome, error) 
 		out.User.Role, out.User.Name = role, name
 	}
 	return out, nil
+}
+
+// cleanName bounds a name that people can often set themselves at the provider.
+func cleanName(s string) string {
+	s = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r == utf8.RuneError || store.Unprintable(r) {
+			return -1
+		}
+		return r
+	}, s))
+	if len(s) > 100 {
+		s = strings.ToValidUTF8(s[:100], "")
+	}
+	return s
 }

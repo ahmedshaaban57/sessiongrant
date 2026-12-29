@@ -37,6 +37,25 @@ CREATE TABLE IF NOT EXISTS audit_chain (
 // message ends with the old public key, which vouches for the older events.
 const KindKeyReplaced = "signing_key_replaced"
 
+// KindChainStarted is written when the log is signed for the first time although
+// it already holds entries. That is normal once, when a database from before
+// the chain is upgraded. It also happens if somebody removes every signature, so
+// whoever checks the log must be told about it (ChainStarted).
+const KindChainStarted = "audit_chain_started"
+
+// ChainStarted returns the KindChainStarted event, or nil: a log that was signed
+// from its first entry has none.
+func (s *Store) ChainStarted(ctx context.Context) (*AuditEvent, error) {
+	var e AuditEvent
+	var at string
+	err := s.db.QueryRowContext(ctx, `SELECT id,recorded_at,message FROM audit_events WHERE kind=? AND source='controller' ORDER BY id DESC LIMIT 1`, KindChainStarted).Scan(&e.ID, &at, &e.Message)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	e.RecordedAt = parseTS(at)
+	return &e, err
+}
+
 // OldKeyMark precedes the old public key (base64) in a KindKeyReplaced message.
 const OldKeyMark = "old public key: "
 
@@ -179,7 +198,7 @@ func (s *Store) VerifyAudit(ctx context.Context, key ed25519.PublicKey, saved *A
 		oldKey    string // set on a KindKeyReplaced event
 	}
 	var list []signed
-	savedFound := saved == nil
+	savedFound, starts := saved == nil, 0
 	for rows.Next() {
 		var l signed
 		var linked *int64
@@ -196,6 +215,11 @@ func (s *Store) VerifyAudit(ctx context.Context, key ed25519.PublicKey, saved *A
 		l.id = id
 		if kind == KindKeyReplaced {
 			_, l.oldKey, _ = strings.Cut(msg, OldKeyMark)
+		}
+		if kind == KindChainStarted {
+			if starts++; starts > 1 {
+				return head, events, broken(id, "says that the whole log was signed again: somebody removed the signatures before it")
+			}
 		}
 		list = append(list, l)
 		head, events = AuditHead{id, l.hash}, events+1

@@ -210,6 +210,9 @@ func runServe(ctx context.Context, args []string) error {
 		}
 		o.OIDC.AdminGroups, o.OIDC.EngineerGroups = splitList(*admins), splitList(*engineers)
 	}
+	if h, err := netip.ParseAddr(hostOf(*addr)); *tlsDir == "" && *addr != "localhost" && (err != nil && hostOf(*addr) != "localhost" || err == nil && !h.IsLoopback()) {
+		log.Printf("WARNING: %s is open to other computers without HTTPS: anybody on the way can read the tokens. Add -tls-dir.", *addr)
+	}
 	st, err := openExisting(*db)
 	if err != nil {
 		return err
@@ -284,7 +287,7 @@ func controllerServer(ctx context.Context, st *store.Store, addr, tlsDir string,
 // httpServer bounds how long one connection can hold a request open, so slow or
 // stuck clients cannot use up the server.
 func httpServer(addr string, h http.Handler) *http.Server {
-	return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 2 * time.Minute, IdleTimeout: 2 * time.Minute}
+	return &http.Server{Addr: addr, Handler: h, MaxHeaderBytes: 64 << 10, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 2 * time.Minute, IdleTimeout: 2 * time.Minute}
 }
 
 func serverURL(srv *http.Server) string {
@@ -470,6 +473,9 @@ func agentServer(ctx context.Context, sf SeedFile, url, listen string, backend e
 		p.status(w, r)
 	})
 	srv := httpServer(listen, localOnly(mux))
+	if h, err := netip.ParseAddr(hostOf(listen)); !backend.Simulated() && hostOf(listen) != "localhost" && (err != nil || !h.IsLoopback()) {
+		log.Printf("WARNING: the probe API on %s has no password and is open to other computers. Use -listen 127.0.0.1:8081.", listen)
+	}
 	label := "[SIMULATED ENFORCEMENT]"
 	if !backend.Simulated() {
 		label = "[REAL ENFORCEMENT: " + backend.Name() + "]"

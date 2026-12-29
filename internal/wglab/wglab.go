@@ -10,7 +10,7 @@
 //     wgctrl exactly as it would a kernel WireGuard device. Packets that come
 //     out of the tunnel go through the kernel's netfilter hooks, so the
 //     agent's nftables rules decide.
-//   - Services: TCP echo servers on their real service addresses, bound to
+//   - Services: TCP or UDP echo servers on their real service addresses, bound to
 //     loopback in the namespace.
 //   - Clients: one userspace WireGuard device per engineer device, each with
 //     its own TCP/IP stack (gVisor netstack), sending encrypted UDP to the
@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/netip"
 	"strings"
@@ -38,6 +39,8 @@ import (
 	"golang.zx2c4.com/wireguard/tun"
 	"golang.zx2c4.com/wireguard/tun/netstack"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+
+	"github.com/ahmedshaaban57/sessiongrant/internal/svcaddr"
 )
 
 // ClientSpec describes one engineer device.
@@ -52,7 +55,7 @@ type Config struct {
 	Iface       string       // gateway interface name, e.g. pacpwg0
 	ListenPort  int          // gateway UDP port on loopback
 	GatewayAddr netip.Prefix // e.g. 100.64.0.1/24
-	Services    []string     // host:port echo services hosted on loopback
+	Services    []string     // echo services hosted on loopback (see svcaddr)
 	Clients     []ClientSpec
 	// Routed is what clients send into the tunnel (their AllowedIPs for the
 	// gateway peer), e.g. 100.64.0.0/24 and 10.20.0.0/24.
@@ -66,6 +69,7 @@ type Lab struct {
 	gw         *device.Device
 	uapi       net.Listener
 	listeners  []net.Listener
+	packets    []net.PacketConn
 	clients    map[string]*Client
 	mu         sync.Mutex
 	conns      map[string]net.Conn
@@ -98,18 +102,28 @@ func Start(cfg Config) (*Lab, error) {
 		return nil, fmt.Errorf("loopback up: %w", err)
 	}
 	for _, s := range cfg.Services {
-		host, _, err := net.SplitHostPort(s)
+		sa, err := svcaddr.Parse(s)
 		if err != nil {
 			return nil, err
 		}
-		a, err := netlink.ParseAddr(host + "/32")
+		host := sa.Addr().String()
+		a, err := netlink.ParseAddr(netip.PrefixFrom(sa.Addr(), sa.Addr().BitLen()).String())
 		if err != nil {
 			return nil, err
 		}
 		if err := netlink.AddrAdd(lo, a); err != nil && !errors.Is(err, errExist) && !strings.Contains(err.Error(), "exists") {
 			return nil, fmt.Errorf("add %s to lo: %w", host, err)
 		}
-		ln, err := net.Listen("tcp4", s)
+		if sa.UDP {
+			pc, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(sa.AddrPort))
+			if err != nil {
+				return nil, err
+			}
+			l.packets = append(l.packets, pc)
+			go servePackets(pc, s)
+			continue
+		}
+		ln, err := net.Listen("tcp", s)
 		if err != nil {
 			return nil, err
 		}
@@ -160,9 +174,14 @@ func Start(cfg Config) (*Lab, error) {
 	if err := netlink.LinkSetUp(link); err != nil {
 		return nil, err
 	}
+	// A machine without IPv6 can still run the IPv4 part of the lab.
+	g6, _ := netlink.ParseAddr(netip.PrefixFrom(svcaddr.Tunnel6(cfg.GatewayAddr.Addr()), svcaddr.Tunnel6Prefix.Bits()).String())
+	if err := netlink.AddrAdd(link, g6); err != nil {
+		log.Printf("wglab: no IPv6 on %s: %v", cfg.Iface, err)
+	}
 
 	for _, cs := range cfg.Clients {
-		ctun, cnet, err := netstack.CreateNetTUN([]netip.Addr{cs.Addr}, nil, device.DefaultMTU)
+		ctun, cnet, err := netstack.CreateNetTUN([]netip.Addr{cs.Addr, svcaddr.Tunnel6(cs.Addr)}, nil, device.DefaultMTU)
 		if err != nil {
 			return nil, err
 		}
@@ -190,7 +209,7 @@ func Start(cfg Config) (*Lab, error) {
 // an error, so the file cannot be wrong without the lab noticing.
 func (l *Lab) AddClientFile(name, conf string) error {
 	var ipc strings.Builder
-	var addr netip.Addr
+	var addrs []netip.Addr
 	b64 := func(v string) (string, error) {
 		k, err := wgtypes.ParseKey(v)
 		return hexKey(k), err
@@ -206,9 +225,13 @@ func (l *Lab) AddClientFile(name, conf string) error {
 			v, err = b64(v)
 			fmt.Fprintf(&ipc, "private_key=%s\n", v)
 		case "Address":
-			var p netip.Prefix
-			p, err = netip.ParsePrefix(v)
-			addr = p.Addr()
+			for _, a := range strings.Split(v, ", ") {
+				var p netip.Prefix
+				if p, err = netip.ParsePrefix(a); err != nil {
+					break
+				}
+				addrs = append(addrs, p.Addr())
+			}
 		case "PublicKey":
 			v, err = b64(v)
 			fmt.Fprintf(&ipc, "public_key=%s\n", v)
@@ -227,7 +250,10 @@ func (l *Lab) AddClientFile(name, conf string) error {
 			return fmt.Errorf("WireGuard file, %s: %w", k, err)
 		}
 	}
-	ctun, cnet, err := netstack.CreateNetTUN([]netip.Addr{addr}, nil, device.DefaultMTU)
+	if len(addrs) == 0 {
+		return errors.New("WireGuard file: no Address")
+	}
+	ctun, cnet, err := netstack.CreateNetTUN(addrs, nil, device.DefaultMTU)
 	if err != nil {
 		return err
 	}
@@ -246,7 +272,7 @@ func (l *Lab) AddClientFile(name, conf string) error {
 		d.Close()
 		return fmt.Errorf("client %s exists", name)
 	}
-	l.clients[name] = &Client{Spec: ClientSpec{Name: name, Addr: addr}, dev: d, net: cnet}
+	l.clients[name] = &Client{Spec: ClientSpec{Name: name, Addr: addrs[0]}, dev: d, net: cnet}
 	return nil
 }
 
@@ -274,6 +300,17 @@ func serveEcho(ln net.Listener, name string) {
 	}
 }
 
+func servePackets(pc net.PacketConn, name string) {
+	b := make([]byte, 65535)
+	for {
+		n, from, err := pc.ReadFrom(b)
+		if err != nil {
+			return
+		}
+		pc.WriteTo(fmt.Appendf(nil, "%s says %s", name, b[:n]), from)
+	}
+}
+
 // Close tears the lab down.
 func (l *Lab) Close() {
 	l.mu.Lock()
@@ -293,6 +330,9 @@ func (l *Lab) Close() {
 	for _, ln := range l.listeners {
 		ln.Close()
 	}
+	for _, pc := range l.packets {
+		pc.Close()
+	}
 }
 
 // Client returns a client by name.
@@ -301,6 +341,12 @@ func (l *Lab) Client(name string) (*Client, bool) {
 	defer l.mu.Unlock()
 	c, ok := l.clients[name]
 	return c, ok
+}
+
+// Listen accepts TCP connections on the device's own tunnel address, as a file
+// share or remote desktop service on an engineer's laptop would.
+func (c *Client) Listen(port uint16) (net.Listener, error) {
+	return c.net.ListenTCPAddrPort(netip.AddrPortFrom(c.Spec.Addr, port))
 }
 
 // Result of one access attempt through the tunnel.
@@ -319,18 +365,26 @@ func (r Result) Verdict() string {
 	return "BLOCKED"
 }
 
-// Try opens a TCP connection from the client to addr through the tunnel,
+// Dial connects to a service. For UDP this sends nothing yet.
+func (c *Client) Dial(ctx context.Context, addr string) (net.Conn, error) {
+	a, err := svcaddr.Parse(addr)
+	if err != nil {
+		return nil, err
+	}
+	if a.UDP {
+		return c.net.DialUDPAddrPort(netip.AddrPort{}, a.AddrPort)
+	}
+	return c.net.DialContextTCPAddrPort(ctx, a.AddrPort)
+}
+
+// Try connects from the client to addr through the tunnel,
 // sends one line and waits for the echo. Anything short of a full echo
 // within timeout counts as blocked.
 func (c *Client) Try(ctx context.Context, addr string, timeout time.Duration) Result {
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	ap, err := netip.ParseAddrPort(addr)
-	if err != nil {
-		return Result{Error: err.Error()}
-	}
-	conn, err := c.net.DialContextTCPAddrPort(ctx, ap)
+	conn, err := c.Dial(ctx, addr)
 	if err != nil {
 		return Result{Error: "dial: " + err.Error(), Took: time.Since(start)}
 	}
@@ -365,11 +419,7 @@ func (l *Lab) Open(ctx context.Context, client, addr string, timeout time.Durati
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	ap, err := netip.ParseAddrPort(addr)
-	if err != nil {
-		return "", Result{Error: err.Error()}
-	}
-	conn, err := c.net.DialContextTCPAddrPort(ctx, ap)
+	conn, err := c.Dial(ctx, addr)
 	if err != nil {
 		return "", Result{Error: "dial: " + err.Error(), Took: time.Since(start)}
 	}
@@ -412,4 +462,18 @@ func LoopbackUp() error {
 		return err
 	}
 	return netlink.LinkSetUp(lo)
+}
+
+// ListenUDP opens a UDP port on one of the client's tunnel addresses.
+func (c *Client) ListenUDP(ap netip.AddrPort) (net.PacketConn, error) {
+	return c.net.ListenUDPAddrPort(ap)
+}
+
+// Route sends one more network of a client into the tunnel.
+func (l *Lab) Route(client string, p netip.Prefix) error {
+	c, ok := l.Client(client)
+	if !ok {
+		return errors.New("unknown client " + client)
+	}
+	return c.dev.IpcSet(fmt.Sprintf("public_key=%s\nallowed_ip=%s\n", hexKey(l.GatewayKey), p))
 }

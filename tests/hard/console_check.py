@@ -222,6 +222,8 @@ with sync_playwright() as pw:
     a.click("[data-reason] >> nth=0"); a.click("#dlgOK"); a.wait_for_selector("#dlg", state="hidden")
     n.wait_for_selector("#signin:not([hidden])", timeout=9000)
     check("offboarding signs the person out", "signed out" in n.inner_text("#signinErr"))
+    card = a.locator("#network .card", has_text="nour@example.com")
+    check("their card says offboarded, without an Offboard button", "offboarded" in card.inner_text() and card.locator("[data-act=offboard]").count() == 0)
     a.click("#nav a[href='#/access']"); a.click("#seg [data-act=f-ended]")
     check("and closes their access, confirmed", row(a, "wiki", "Revoked and confirmed"))
     check("and the gateway indeed blocks the device", ask() == "DENY")
@@ -256,6 +258,30 @@ with sync_playwright() as pw:
         except Exception:
             out = False
         check("a new file stops the old one", out)
+        card = lambda name: a.locator("#network .card", has_text=name).first
+        def shows(n, *texts):  # the page redraws a moment after a dialog closes
+            for _ in range(50):
+                if sum(a.locator("#network .card", has_text=t).count() for t in texts) == n:
+                    return True
+                a.wait_for_timeout(100)
+            return False
+        check("a gateway with services cannot be removed", card("gw-plant-2").locator("[data-act=rm-gateway]").count() == 0)
+        a.click("[data-act=add-service]"); shot(a, "add-service"); a.fill("#dlg [name=name]", "plant-dns"); a.fill("#dlg [name=address]", "[fd00:30::9]:53")
+        a.locator("#dlg .opt", has_text="UDP").click(); a.locator("#dlg .opt", has_text="gw-plant-2").click(); a.click("#dlgOK"); a.wait_for_selector("#dlg", state="hidden")
+        check("a UDP service with an IPv6 address is added", shows(1, "[fd00:30::9]:53/udp"))
+        a.locator("#network .card", has_text="[fd00:30::9]").locator("[data-act=rm-service]").click()
+        check("removing says how to change an address", "add it again" in a.inner_text("#dlg")); shot(a, "remove-service")
+        a.click("[data-reason] >> nth=0"); a.click("#dlgOK"); a.wait_for_selector("#dlg", state="hidden")
+        a.locator("#network .card", has_text="10.30.0.9:631").locator("[data-act=rm-service]").click()
+        check("removing a service in use says what will be revoked", "1 open access grant" in a.inner_text("#dlg"), a.inner_text("#dlg"))
+        a.click("[data-reason] >> nth=2"); a.click("#dlgOK"); a.wait_for_selector("#dlg", state="hidden")
+        check("both services are gone from Setup", shows(0, "10.30.0.9:631", "[fd00:30::9]"))
+        card("gw-plant-2").locator("[data-act=rm-gateway]").click(); a.click("[data-reason] >> nth=0"); a.click("#dlgOK"); a.wait_for_selector("#dlgErr:not([hidden])")
+        check("a gateway that has not confirmed the closing stays", "not yet confirmed" in a.inner_text("#dlgErr"), a.inner_text("#dlgErr"))
+        a.click("[data-act=closedlg] >> nth=0"); a.wait_for_selector("#dlg", state="hidden")
+        a.click("[data-act=add-gateway]"); a.fill("#dlg [name=name]", "gw-spare"); a.click("#dlgOK"); a.wait_for_selector("#wgDownload"); a.click("#dlgOK"); a.wait_for_selector("#dlg", state="hidden")
+        card("gw-spare").locator("[data-act=rm-gateway]").click(); a.click("[data-reason] >> nth=0"); a.click("#dlgOK"); a.wait_for_selector("#dlg", state="hidden")
+        check("an unused gateway is removed", shows(0, "gw-spare"))
     finally:
         second.terminate(); second.wait()
     a.click("#nav a[href='#/activity']"); a.click("[data-src=controller]"); a.fill("#aq", "gw-plant-2"); a.wait_for_timeout(1200)

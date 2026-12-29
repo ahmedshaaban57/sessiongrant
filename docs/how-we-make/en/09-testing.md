@@ -9,13 +9,13 @@ independent oracle.
 
 | Command | Tests | Count | Real or simulated |
 |---|---|---|---|
-| `make test` | Each part alone, plus kernel tests when root | 152 tests | mixed |
+| `make test` | Each part alone, plus kernel tests when root | 185 tests | mixed |
 | `make demo` | The acceptance conditions on fake clocks | 31 | simulated |
 | `make live` | Real programs and clocks over HTTP | 28 | enforcement simulated |
 | `make live-wg` | Real WireGuard and nftables | 63 | **real** (Linux + root) |
 | `make live-oidc` | Sign-in with real Dex | 16 | real |
 | `make hard` | Attempts to break it, with independent oracles | 358 | mostly real |
-| The 4-machine lab | Breaking out of a session, each machine with its own kernel | 24, plus 12 for restarts | **Real** (4 VMs) |
+| The 4-machine lab | Breaking out of a session, each machine with its own kernel | 24, plus 12 for restarts and 48 for every kind of service | **Real** (4 VMs) |
 
 `make live-wg` runs 63 checks when the `wg-quick` program is installed and 62 when it is not.
 
@@ -61,16 +61,17 @@ allowed things work says little unless forbidden things fail.
    case without WireGuard.
 2. A wrong nonce from Dex: a healthy Dex cannot be made to misbehave. The fake provider covers it.
 
-Also: `go test -race` found 0 problems. 13 fuzz targets took about 2.4 million random inputs with no crash.
+Also: `go test -race` found 0 problems. 14 fuzz targets took about 2.3 million random inputs with no crash.
 
 ## Other checks
 
 | Check | Result |
 |---|---|
-| The page in a real browser (Chrome): every button | 64 of 64 |
-| The same with the Windows exe on Wine | 64 of 64 |
+| The page in a real browser (Chrome): every button | 72 of 72 |
+| The same with the Windows exe on Wine | 72 of 72 |
 | Company sign-in from the page, with a real Dex | 10 of 10 |
 | Log chain and encrypted backup judged by Python and `age` | 9 of 9 |
+| Data of `v0.5.0` in the new version, and an old gateway with the new server | 15 of 15 |
 | Docker | 8 of 8 |
 | systemd: server and simulated gateway | 13 of 13 |
 | systemd: real gateway on a machine of its own | 9 of 9 |
@@ -108,23 +109,23 @@ With a history of **100,000 finished grants** and 100 open ones:
 Several times we removed a protection on purpose and confirmed a test failed: the drop rule, the no-delete trigger, counting
 from sending, and report numbering after a restart.
 
-Then we made it automatic: `tests/hard/mutation/run.py` puts 370 bugs, one at a time, into the security code. The tests caught 338. The
-other 32 change nothing in what the program does, and `equivalent.txt` gives the reason for each.
+Then we made it automatic: `tests/hard/mutation/run.py` puts 435 bugs, one at a time, into the security code. The tests caught 399. The
+other 36 change nothing in what the program does, and `equivalent.txt` gives the reason for each.
 
 ## Limits of the testing
 
 - The same author wrote the code and the tests. Independent oracles reduce that problem; they do not remove it.
 - The kernel's own WireGuard was used only in the virtual machines ([step 37](04-the-story.md)). The other tests use wireguard-go.
 - Those 4 machines are virtual, on one computer. Separate computers on a real network have not been tried.
-- The 4-machine lab ran again after every fix, the last time on `v0.5.0` (29 December).
-- On real Windows we tried the main steps by clicking, not all 64 checks; those ran on Wine. macOS was not tried at all.
+- The 4-machine lab ran again after every fix, the last time on `v0.6.0` (29 December).
+- On real Windows we tried the main steps of `v0.5.0` by clicking, not all 72 checks; those ran on Wine. macOS was not tried at all.
 - The bad network was made by software (`netem`) between virtual machines. It is not a real router, cable or Wi-Fi.
 - Another 12 checks cover restarts: they cut the gateway machine's power and boot it again with the server unreachable. All passed,
   but not all are "an attack was blocked". One confirms a known limit: the "only through the tunnel" rule is not there before the
   gateway's program starts. (For that moment there is now a service of its own, `pacp-guard`.)
 - PR #8 records that one live-wg run had 11 failures, then three runs passed fully. The cause was not found. We mention it
   because it happened.
-- Claude ran the break-out test, not an outside specialist. No professional has tried to break in yet.
+- Claude ran the break-out test and the review as a stranger, not an outside specialist. No professional has tried to break in yet.
 
 Full report: [HARD_TESTS_REPORT.md](../../../HARD_TESTS_REPORT.md).
 

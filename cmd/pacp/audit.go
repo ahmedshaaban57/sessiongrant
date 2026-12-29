@@ -36,6 +36,15 @@ func runAuditVerify(ctx context.Context, args []string) error {
 		return err
 	}
 	fmt.Printf("OK: all %d entries of the activity log are as the server wrote them.\n", n)
+	if e, err := st.ChainStarted(ctx); err != nil {
+		return err
+	} else if e != nil {
+		fmt.Printf(`
+CHECK THIS: entries 1 to %d were signed for the first time on %s, by entry %d.
+That is right only if you started v0.5.0 or newer for the first time on that day, on data from an older version.
+If not, somebody removed the signatures, and the entries before %d may have been edited.
+`, e.ID-1, e.RecordedAt.Local().Format("2006-01-02 15:04"), e.ID, e.ID)
+	}
 	if saved != nil {
 		fmt.Printf("Nothing up to entry %d was changed or removed since you saved that head.\n", saved.ID)
 	}

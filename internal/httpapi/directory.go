@@ -155,3 +155,34 @@ func (s *Server) deviceWireGuard(w http.ResponseWriter, r *http.Request, actor s
 	writeJSON(w, http.StatusOK, map[string]any{"device": d.Name, "filename": controller.WireGuardFileName(d.Name), "config": conf,
 		"private_key_placeholder": controller.PrivateKeyPlaceholder})
 }
+
+func (s *Server) removeService(w http.ResponseWriter, r *http.Request, actor store.User) {
+	var b struct {
+		Reason string `json:"reason"`
+	}
+	if err := decodeBody(w, r, &b); err != nil {
+		fail(w, err)
+		return
+	}
+	revoked, err := s.C.RemoveService(r.Context(), actor.ID, r.PathValue("id"), b.Reason)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"revoked_grants": revoked, "note": "each revoked grant stays REVOCATION PENDING until its agent confirms removal"})
+}
+
+func (s *Server) removeGateway(w http.ResponseWriter, r *http.Request, actor store.User) {
+	var b struct {
+		Reason string `json:"reason"`
+	}
+	if err := decodeBody(w, r, &b); err != nil {
+		fail(w, err)
+		return
+	}
+	if err := s.C.RemoveGateway(r.Context(), actor.ID, r.PathValue("id"), b.Reason); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"removed": true})
+}

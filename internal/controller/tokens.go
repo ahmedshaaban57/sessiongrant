@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"strings"
 
 	"github.com/ahmedshaaban57/sessiongrant/internal/store"
 )
@@ -82,21 +83,23 @@ func (c *Controller) AgentByToken(ctx context.Context, tok string) (string, erro
 	if tok == "" {
 		return "", ErrBadToken
 	}
-	_, _, _, agents, err := c.st.Directory(ctx)
-	if err != nil {
-		return "", err
+	// One small query: anybody can send a wrong token, as often as they like.
+	// Looking up the digest gives nothing away, it cannot be chosen.
+	sum := sha256.Sum256([]byte(tok))
+	key, err := c.st.SettingKey(ctx, agentTokenKey(""), sum[:])
+	if errors.Is(err, store.ErrNotFound) {
+		return "", ErrBadToken
 	}
-	for _, a := range agents {
-		if c.CheckAgentToken(ctx, a.ID, tok) == nil {
-			return a.ID, nil
-		}
-	}
-	return "", ErrBadToken
+	return strings.TrimPrefix(key, agentTokenKey("")), err
 }
 
-// IssueUserToken creates (or replaces) a personal API token for a user.
+// IssueUserToken creates (or replaces) a personal API token for a user. It is
+// also how somebody who was offboarded is let back in.
 func (c *Controller) IssueUserToken(ctx context.Context, userID string) (string, error) {
 	if _, err := c.st.GetUser(ctx, userID); err != nil {
+		return "", err
+	}
+	if err := c.st.DeleteSetting(ctx, store.OffboardedSetting(userID)); err != nil {
 		return "", err
 	}
 	return c.issueToken(ctx, "user_token_sha256:"+userID)

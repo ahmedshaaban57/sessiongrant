@@ -25,3 +25,7 @@ return nil, true, fmt.Errorf("controller: erase the signing key from the databas
 return nil, true, fmt.Errorf("controller: the signing key file %s is missing; put it back (from a backup, for example). A new key is not made, because every gateway would refuse it", path)  ## the caller looks at the error first
 if g.MaxOffline > 0 && s.Agent.LastSeenAt != nil && g.MaxOffline <= g.ExpiresAt.Sub(*s.Agent.LastSeenAt) {  ## picks the earlier of two equal times
 if a.expired[id].unsure {  ## only the wording of the explanation
+if r.Seq < 1 || r.Seq > max(last, 0)+maxSeqGap || r.Seq >= math.MaxInt64-maxSeqGap {  ## differs for one number, which a gateway reaches after two billion jumps
+if now.Sub(a.cleaned) <= time.Minute {  ## cleans up after a minute or a moment later
+if !ok && raw == "" {  ## without an ID token raw is always empty, and an empty one is refused by the next check
+if len(s) >= 100 {  ## cutting a name of exactly the limit at the limit changes nothing

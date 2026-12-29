@@ -36,7 +36,7 @@ G=$(grant laptop hist-443 10m); wait_status "$G" "ACTIVE (agent confirmed)" 10
 check A/status "ACTIVE (agent confirmed)" "$(status $G)" "grant status after agent sync" "controller API"
 matrix A laptop 10.20.0.15:443
 check A/nft-exact "${TIP[laptop]} 10.20.0.15 443" "$(nft_elems)" "kernel set inet pacp grants holds exactly the granted (src,dst,port)" "nft -j list ruleset (python3-parsed)"
-check_wg A/wg-peers "$(printf 'laptop %s/32\nphone absent\ntablet absent' "${TIP[laptop]}")" "gateway WireGuard peers: only the granted device, with only its own tunnel address"
+check_wg A/wg-peers "$(printf 'laptop %s/32 %s/128\nphone absent\ntablet absent' "${TIP[laptop]}" "$(python3 -c 'import ipaddress,sys; print(ipaddress.ip_address(0xfd536772616e7400<<64 | int(ipaddress.ip_address(sys.argv[1]))))' "${TIP[laptop]}")")" "gateway WireGuard peers: only the granted device, with only its own two tunnel addresses"
 OPEN=$(open_conn laptop 10.20.0.15:443 20000); CONN=$(echo "$OPEN" | j "d['conn']")
 check A/open-conn CONNECTED "$(echo "$OPEN" | j "d['result']")" "long-lived connection opened" "echo reply"
 check A/open-conn-echo CONNECTED "$(echo_conn $CONN)" "open connection passes data before revoke" "echo reply"

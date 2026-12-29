@@ -273,15 +273,16 @@ function renderNetwork() {
   const d = S.dir, health = { "in-contact": ["t-ok", "check", "In contact"], stale: ["t-warn", "wait", "Out of contact"], "never-synced": ["t-warn", "wait", "Never connected"] };
   $("h-network").textContent = isAdmin() ? "Setup" : "Network";
   const title = (text, what, add) => `<div class="netname"><h2>${text}</h2>${isAdmin() ? `<button class="btn sm" data-act="add-${what}" data-k="add-${what}">${ico("plus")}${add}</button>` : ""}</div>`;
-  const svc = (id) => (d.services.find((s) => s.ID === id) || {}).Name || id;
+  // A gateway also lists the services that were removed from it.
+  const protects = (a) => (a.ServiceIDs || []).map((id) => (d.services.find((s) => s.ID === id) || {}).Name).filter(Boolean).join(", ");
   setHTML($("network"), `${title("Gateways", "gateway", "Add a gateway")}<div class="grid3">${d.agents.map((a) => { const h = health[a.health] || ["t-warn", "wait", a.health];
     return `<div class="card"><div class="who"><span class="av sq h5">${ico("shut")}</span><div><b>${esc(a.Name)}</b><br><span class="chip ${h[0]}">${ico(h[1])}${esc(h[2])}</span></div></div>${a.problem ? `<div class="alert bad gwbad"><b>Problem reported ${when(a.problem.at, true)}</b><br>${esc(a.problem.detail)}</div>` : ""}
-    <dl class="facts"><dt>Blocking</dt><dd>${a.health === "never-synced" ? "not known yet" : agentSim(a) ? `<span class="tag">Simulated</span> nothing is really blocked` : `<span class="tag real">Real</span> by the Linux kernel`}</dd><dt>Protects</dt><dd>${esc((a.ServiceIDs || []).map(svc).join(", ") || "nothing yet")}</dd><dt>Last seen</dt><dd>${when(a.LastSeenAt, true)}</dd><dt>WireGuard</dt><dd>${a.WGEndpoint ? esc(a.WGEndpoint) : "address not set yet"}</dd></dl>${isAdmin() ? `<div class="cardacts"><button class="link" data-act="gateway" data-id="${esc(a.ID)}">${a.WGEndpoint ? "Change" : "Set"} the WireGuard address</button><button class="link" data-act="gwfile" data-id="${esc(a.ID)}">New gateway file</button></div>` : ""}</div>`; }).join("") || `<div class="card empty">No gateway is registered, so no access can open.</div>`}</div>
+    <dl class="facts"><dt>Blocking</dt><dd>${a.health === "never-synced" ? "not known yet" : agentSim(a) ? `<span class="tag">Simulated</span> nothing is really blocked` : `<span class="tag real">Real</span> by the Linux kernel`}</dd><dt>Protects</dt><dd>${esc(protects(a) || "nothing yet")}</dd><dt>Last seen</dt><dd>${when(a.LastSeenAt, true)}</dd><dt>WireGuard</dt><dd>${a.WGEndpoint ? esc(a.WGEndpoint) : "address not set yet"}</dd></dl>${isAdmin() ? `<div class="cardacts"><button class="link" data-act="gateway" data-id="${esc(a.ID)}">${a.WGEndpoint ? "Change" : "Set"} the WireGuard address</button><button class="link" data-act="gwfile" data-id="${esc(a.ID)}">New gateway file</button>${(a.ServiceIDs || []).some((id) => d.services.some((s) => s.ID === id)) ? "" : `<button class="link bad" data-act="rm-gateway" data-id="${esc(a.ID)}">Remove</button>`}</div>` : ""}</div>`; }).join("") || `<div class="card empty">No gateway is registered, so no access can open.</div>`}</div>
     ${title("Services", "service", "Add a service")}<div class="grid3">${d.services.map((s) => `<div class="card"><div class="who">${svcIcon(s.Name)}<div><b>${esc(s.Name)}</b><br><span class="muted small">${esc(s.Address)}</span></div></div>
-    <dl class="facts"><dt>If the gateway goes offline</dt><dd>${s.MaxOffline ? `<b>Strict:</b> closes after ${left(s.MaxOffline / 1e6)}` : "<b>Best effort:</b> open access runs until its time is up"}</dd></dl>${isAdmin() ? `<div class="cardacts"><button class="link" data-act="mode" data-id="${esc(s.ID)}">Change the offline rule</button></div>` : ""}</div>`).join("") || `<div class="card empty">No services yet.</div>`}</div>
+    <dl class="facts"><dt>If the gateway goes offline</dt><dd>${s.MaxOffline ? `<b>Strict:</b> closes after ${left(s.MaxOffline / 1e6)}` : "<b>Best effort:</b> open access runs until its time is up"}</dd></dl>${isAdmin() ? `<div class="cardacts"><button class="link" data-act="mode" data-id="${esc(s.ID)}">Change the offline rule</button><button class="link bad" data-act="rm-service" data-id="${esc(s.ID)}">Remove</button></div>` : ""}</div>`).join("") || `<div class="card empty">No services yet.</div>`}</div>
     ${isAdmin() ? title("People", "person", "Add a person") + `<div class="grid3">${d.users.map((u) => `<div class="card"><div class="who">${avatar(u.Name)}<div><b>${esc(u.Name)}</b><br><span class="muted small">${esc(u.Email)}</span></div></div>
-    <dl class="facts"><dt>Role</dt><dd>${u.Role === "admin" ? "Administrator" : "Engineer"}</dd><dt>Personal token</dt><dd>${u.has_token ? "Yes" : "None"}</dd><dt>Devices</dt><dd>${esc(devicesOf(u.ID).map((x) => x.Name).join(", ") || "None")}</dd></dl>
-    ${u.Role === "engineer" ? `<div class="cardacts"><button class="link" data-act="token" data-id="${esc(u.ID)}">New token</button>${u.has_token || devicesOf(u.ID).length ? `<button class="link bad" data-act="offboard" data-id="${esc(u.ID)}">Offboard</button>` : ""}</div>` : ""}</div>`).join("")}</div>` : ""}
+    <dl class="facts"><dt>Role</dt><dd>${u.Role === "admin" ? "Administrator" : "Engineer"}${u.offboarded ? ", offboarded" : ""}</dd><dt>Personal token</dt><dd>${u.has_token ? "Yes" : "None"}</dd><dt>Devices</dt><dd>${esc(devicesOf(u.ID).map((x) => x.Name).join(", ") || "None")}</dd></dl>
+    ${u.Role === "engineer" ? `<div class="cardacts"><button class="link" data-act="token" data-id="${esc(u.ID)}">New token</button>${!u.offboarded || devicesOf(u.ID).length ? `<button class="link bad" data-act="offboard" data-id="${esc(u.ID)}">Offboard</button>` : ""}</div>` : ""}</div>`).join("")}</div>` : ""}
     ${title(isAdmin() ? "Devices" : "My devices", "device", "Add a device")}<div class="grid3">${d.devices.map((x) => `<div class="card"><div class="who">${avatar(personById(x.UserID).Name)}<div><b>${esc(x.Name)}</b><br><span class="muted small">${esc(personById(x.UserID).Name)}</span></div></div>
     <dl class="facts"><dt>Tunnel address</dt><dd>${esc(x.TunnelIP)}</dd>${x.RetiredAt ? `<dt>Retired</dt><dd>${when(x.RetiredAt)}. ${esc(x.RetireReason)}</dd>` : ""}</dl>${x.RetiredAt ? "" : `<div class="cardacts"><button class="link" data-act="wgfile" data-id="${esc(x.ID)}">WireGuard file</button>${isAdmin() ? `<button class="link bad" data-act="retire" data-id="${esc(x.ID)}">Retire</button>` : ""}</div>`}</div>`).join("") || `<div class="card empty">No devices are registered.</div>`}</div>`);
 }
@@ -291,7 +292,7 @@ const personById = (id) => S.dir.users.find((u) => u.ID === id) || { Name: "Unkn
 // entry there is a decision, not proof that the gateway acted.
 function evLook(kind, agent) {
   if (/reject|denied|refus/.test(kind)) return ["t-bad", "bad"];
-  if (!agent) return ["t-info", /request/.test(kind) ? "ask" : /user_created|login|identity|role|logout|token/.test(kind) ? "person" : /revo|retire|offboard/.test(kind) ? "shut" : /grant/.test(kind) ? "open" : "net"];
+  if (!agent) return ["t-info", /request/.test(kind) ? "ask" : /user_created|login|identity|role|logout|token/.test(kind) ? "person" : /revo|retire|offboard|removed/.test(kind) ? "shut" : /grant/.test(kind) ? "open" : "net"];
   if (/revo|retire|logout|remov|expired|end_verified|not_present/.test(kind)) return ["t-done", "shut"];
   if (/grant|install|approved/.test(kind)) return ["t-ok", "open"];
   return ["t-info", "net"];
@@ -520,9 +521,11 @@ const rulePicker = (v) => picker("rule", "If the gateway cannot reach this serve
 function addService() {
   if (!S.dir.agents.length) return toast("t-bad", "bad", "There is no gateway to put the service behind.");
   dialog("Add a service", `<label class="field">Service name<input name="name" required maxlength="63" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]*" title="Letters, digits, dots, dashes and underscores, no spaces" placeholder="wiki" autocomplete="off"></label>
-    <label class="field">Address and port<input name="address" required placeholder="10.20.0.40:443" autocomplete="off"></label>
+    <label class="field">Address and port<input name="address" required placeholder="10.20.0.40:443" autocomplete="off" spellcheck="false"></label>
+    ${picker("proto", "Protocol", [{ value: "", label: "TCP", sub: "web, SSH, remote desktop, databases", icon: "" }, { value: "/udp", label: "UDP", sub: "DNS, SNMP and similar", icon: "" }])}
+    <p class="muted small">An IPv6 address goes in brackets: <code>[fd00:20::15]:443</code></p>
     ${picker("agent", "Behind which gateway?", S.dir.agents.map((a) => ({ value: a.ID, label: a.Name, sub: agentSim(a) ? "simulated" : "real blocking", icon: `<span class="av sq h5">${ico("shut")}</span>` })))}${rulePicker("0")}`, "Add", "primary", async (f) => {
-    const s = await api("/api/services", { name: f.get("name"), address: f.get("address"), agent_id: f.get("agent"), max_offline: f.get("rule") });
+    const s = await api("/api/services", { name: f.get("name"), address: f.get("address").trim() + f.get("proto"), agent_id: f.get("agent"), max_offline: f.get("rule") });
     toast("t-info", "check", `${s.Name} was added. Nobody can reach it until you give access.`);
   });
 }
@@ -540,6 +543,20 @@ function retire(id) {
   askReason("Retire this device?", `<b>${esc(d.Name)}</b> of ${esc(u.Name)} can never be used again. This cannot be undone.${revokedNote(liveOn((g) => g.device === d.Name && g.user_email === u.Email))}`, "Retire", "danger solid", ["Lost or stolen", "Replaced by a new device"], true, async (reason) => {
     await api(`/api/devices/${encodeURIComponent(id)}/retire`, { reason });
     toast("t-info", "check", `${d.Name} was retired.`);
+  });
+}
+function removeService(id) {
+  const s = S.dir.services.find((x) => x.ID === id);
+  askReason("Remove this service?", `<b>${esc(s.Name)}</b> at ${esc(s.Address)} leaves SessionGrant and its gateway stops guarding that address.${revokedNote(liveOn((g) => g.service === s.Name))} The history stays in the log. To change its address or its gateway, remove it and add it again.`, "Remove", "danger solid", ["The address was wrong", "Moves to another gateway", "No longer used"], true, async (reason) => {
+    await api(`/api/services/${encodeURIComponent(id)}/remove`, { reason });
+    toast("t-info", "check", `${s.Name} was removed.`);
+  });
+}
+function removeGateway(id) {
+  const a = S.dir.agents.find((x) => x.ID === id);
+  askReason("Remove this gateway?", `The file of <b>${esc(a.Name)}</b> stops working at once. Stop pacp on that machine afterwards.`, "Remove", "danger solid", ["Replaced by another machine", "No longer used"], true, async (reason) => {
+    await api(`/api/agents/${encodeURIComponent(id)}/remove`, { reason });
+    toast("t-info", "check", `${a.Name} was removed.`);
   });
 }
 function offboard(id) {
@@ -739,6 +756,8 @@ document.addEventListener("click", (ev) => {
   else if (act === "offboard") offboard(id);
   else if (act === "retire") retire(id);
   else if (act === "mode") changeRule(id);
+  else if (act === "rm-service") removeService(id);
+  else if (act === "rm-gateway") removeGateway(id);
   else if (act === "gateway") gatewayAddress(id);
   else if (act === "wgfile") wgFile(id);
   else if (act === "add-gateway") addGateway();

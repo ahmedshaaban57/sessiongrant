@@ -67,15 +67,19 @@ had trouble in the last day, such as a firewall rule that it could not write, it
 - **Add a gateway** asks for a name and gives **one file** to put on the gateway machine. The window shows the command to run there. The
   file is the gateway's identity: **it is shown once**, so download it before you close the window.
 - **New gateway file** replaces a lost or leaked file. The old one stops working at once.
+- **Remove** takes a gateway off the list, once no service uses it and everything on it is confirmed closed.
 
 ![The window with the gateway file](../../screenshots/gateway-file.png)
 
 Press **Set the WireGuard address** once and type the gateway's public key and the address devices connect to,
 such as `vpn.example.com:51820`. Without them there are no WireGuard files for devices.
 
-**Services.** **Add a service** asks for a name, an address with port such as `10.20.0.40:443`, the gateway in front of it, and
+**Services.** **Add a service** asks for a name, an address with port such as `10.20.0.40:443`, TCP or UDP, the gateway in front of it, and
 what happens if the gateway is cut off. **Best effort** keeps open access until its time is up; **Strict** closes it after 10
 minutes or an hour without contact. **Change the offline rule** affects only access given from then on.
+**Remove** ends the open access to a service and takes it off the list.
+
+![The Add a service window](../../screenshots/add-service.png)
 
 **People.**
 

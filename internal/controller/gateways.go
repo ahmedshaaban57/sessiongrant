@@ -101,6 +101,9 @@ func (c *Controller) replaceGatewayFile(ctx context.Context, actor, agentID, url
 	if err != nil {
 		return GatewayFile{}, err
 	}
+	if a.RemovedAt != nil {
+		return GatewayFile{}, fmt.Errorf("%w: this gateway was removed", ErrBadInput)
+	}
 	tok, sum, err := newToken()
 	if err != nil {
 		return GatewayFile{}, err
@@ -126,7 +129,9 @@ func (c *Controller) gatewayFile(ctx context.Context, a store.Agent, token, url,
 		if err != nil {
 			return f, err
 		}
-		f.Services = append(f.Services, s.Address)
+		if s.RemovedAt == nil {
+			f.Services = append(f.Services, s.Address)
+		}
 	}
 	return f, nil
 }

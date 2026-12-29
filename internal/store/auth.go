@@ -136,11 +136,18 @@ type LoginState struct {
 
 // InsertLoginState stores an in-flight login.
 func (s *Store) InsertLoginState(ctx context.Context, l LoginState) error {
-	_, err := s.db.ExecContext(ctx,
+	if _, err := s.db.ExecContext(ctx,
 		`INSERT INTO oidc_login_states(state,code_verifier,nonce,created_at,expires_at) VALUES(?,?,?,?,?)`,
-		l.State, l.CodeVerifier, l.Nonce, ts(l.CreatedAt), ts(l.ExpiresAt))
+		l.State, l.CodeVerifier, l.Nonce, ts(l.CreatedAt), ts(l.ExpiresAt)); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM oidc_login_states WHERE rowid<=(SELECT MAX(rowid) FROM oidc_login_states)-?`, maxLoginStates)
 	return err
 }
+
+// maxLoginStates bounds what strangers can make the server keep: starting a
+// sign-in needs no account. The oldest go first.
+const maxLoginStates = 50_000
 
 // TakeLoginState deletes and returns the login state: each state can be used
 // once, even if it turns out to be expired (ErrExpired).
@@ -197,4 +204,18 @@ func (s *Store) UserHasIdentity(ctx context.Context, issuer, userID string) (boo
 	err := s.db.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM user_identities WHERE issuer=? AND user_id=?`, issuer, userID).Scan(&n)
 	return n > 0, err
+}
+
+// OffboardedSetting is the setting that says a person was offboarded. It keeps
+// them out however they sign in; their account at the identity provider may
+// still work for a while.
+func OffboardedSetting(userID string) string { return "offboarded:" + userID }
+
+// Offboarded reports whether the person was offboarded and not let back in.
+func (s *Store) Offboarded(ctx context.Context, userID string) (bool, error) {
+	_, err := s.GetSetting(ctx, OffboardedSetting(userID))
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }

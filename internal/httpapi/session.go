@@ -121,7 +121,13 @@ func (s *Server) authCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	setCookie(w, loginCookie, "", -1)
 	deny := func(who string, err error) {
-		s.C.RecordAuthEvent(ctx, who, "login_denied", err.Error())
+		if who != "" {
+			s.C.RecordAuthEvent(ctx, who, "login_denied", err.Error())
+		} else {
+			// Nobody has proved who they are yet, so this could be anybody, as
+			// often as they like. The activity log is kept for good.
+			log.Printf("sign-in refused: %.300q", err.Error())
+		}
 		code := http.StatusForbidden
 		if !errors.Is(err, oidcauth.ErrDenied) {
 			code = http.StatusInternalServerError
@@ -138,7 +144,7 @@ func (s *Server) authCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	claims, err := s.Auth.Finish(ctx, browserState, q.Get("state"), q.Get("code"), q.Get("error"))
 	if err != nil {
-		deny(nonEmpty(claims.Email, "unknown"), err)
+		deny(claims.Email, err)
 		return
 	}
 	out, err := s.Auth.MapUser(ctx, claims)
@@ -165,13 +171,6 @@ func (s *Server) authCallback(w http.ResponseWriter, r *http.Request) {
 	s.C.RecordAuthEvent(ctx, who, "login_succeeded", fmt.Sprintf("signed in through OIDC as %s", out.User.Role))
 	setCookie(w, sessionCookie, cookie, int(s.sessionTTL().Seconds()))
 	http.Redirect(w, r, "/", http.StatusSeeOther)
-}
-
-func nonEmpty(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 func (s *Server) authLogout(w http.ResponseWriter, r *http.Request, actor store.User) {
@@ -239,7 +238,14 @@ func (s *Server) fromSession(r *http.Request) (u store.User, se store.Session, o
 			return u, se, true, err
 		}
 	}
-	u, err = s.C.Store().GetUser(ctx, se.UserID)
+	if u, err = s.C.Store().GetUser(ctx, se.UserID); err != nil {
+		return u, se, true, err
+	}
+	// A sign-in that was half way through when the person was offboarded.
+	off, err := s.C.Store().Offboarded(ctx, u.ID)
+	if err == nil && off {
+		err = fmt.Errorf("%w: this person was offboarded", controller.ErrBadToken)
+	}
 	return u, se, true, err
 }
 

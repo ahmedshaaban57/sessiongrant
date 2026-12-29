@@ -68,6 +68,37 @@ pacp agent -gateway gateway-plant-2.json
 
 4. In **Setup** its card changes to **In contact**. Now add services and choose this gateway for them.
 
+### UDP and IPv6 services
+
+Press **Add a service** and choose **UDP** for things like DNS. An IPv6 address goes in brackets: `[fd00:20::15]:443`. For IPv6 the gateway needs
+two more settings, and then each device needs a new WireGuard file:
+
+```bash
+sudo ip -6 addr add fd53:6772:616e:7400::6440:1/96 dev wg0
+sudo sysctl -w net.ipv6.conf.all.forwarding=1
+```
+
+Both are lost at a restart: put the address in `/etc/wireguard/wg0.conf` too. Reasons and limits: [WIREGUARD.md](../../WIREGUARD.md).
+If a server has an IPv4 **and** an IPv6 address, add a service for each. The gateway guards only the addresses it knows.
+
+### Change or remove a service
+
+In **Setup** press **Remove** on the service. Open access on it is revoked, and the history stays. To fix a wrong address or move the
+service to another gateway, remove it and add it again with the same name.
+
+### A spare gateway
+
+One gateway protects each service. If its machine dies, access through it stops. Nothing opens by mistake. To put a spare in its place:
+
+1. Beforehand, prepare a Linux machine with WireGuard and pacp, and keep a safe copy of the gateway's `/etc/wireguard/wg0.conf`.
+2. **Make sure the old machine is off.** The page believes whoever holds the gateway's file. If the old one still runs somewhere, it can hold a
+   door open that the page calls closed.
+3. Give the spare the old machine's network addresses and `wg0.conf`.
+4. In **Setup** press **New gateway file** on that gateway, move the file to the spare and run
+   `sudo packaging/systemd/install.sh --gateway FILE --wireguard`.
+
+Access that was open works again by itself, and the laptops need no change.
+
 ## Keep it running in the background
 
 `docker compose up -d`, or `sudo packaging/systemd/install.sh` for systemd services. Both run the simulated gateway.
@@ -89,6 +120,16 @@ with `-head`, and the command also notices if the newest entries were cut off. S
 ## Company sign-in (SSO)
 
 People can sign in through an OIDC provider instead of tokens. Only Dex has been tested. Steps: [OIDC.md](../../OIDC.md).
+
+## Install a newer version
+
+1. Make a backup first (below). The older version cannot open the folder afterwards.
+2. Stop the server, put the new `pacp` in place of the old one, and start it on the same folder. With systemd, running
+   `sudo packaging/systemd/install.sh` again does all of that.
+3. Do the same on every gateway. Until then it goes on with what it knows, but it refuses UDP and IPv6 services.
+
+**Coming from v0.5.0 with company sign-in:** press **Offboard** once more for people who left before the upgrade. The mark that keeps
+them out did not exist then.
 
 ## Backup and restore
 

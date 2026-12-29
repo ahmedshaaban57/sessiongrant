@@ -12,6 +12,8 @@ plane behind the same `enforce.Backend` interface the simulator implements.
 | Filtering | Chains on the `input` and `forward` hooks: `iifname <wg> ip saddr . ip daddr . tcp dport @grants accept`, then `iifname <wg> drop`. There is no `ct state established accept`, so every packet, including packets on open connections, must match a live element. |
 | `Remove` | Deletes the element; removes the peer when no remaining rule needs it. |
 | `Allowed` | Reads the kernel set and the device's peer list back (`Installed()` exposes it on the agent's `/status`). It does not rely on the backend's own bookkeeping. |
+| Other kinds of service | Four pairs of sets, one per kind: `grants`/`fronted` (TCP, IPv4), `_udp`, `6` and `6_udp`. Each has its own guard rule and grant rule in every chain. |
+| The way back | Packets leaving through the WireGuard interface must be `ct state established,related` (`forward` and `output`). Without it, a service that was broken into could connect to the device from its own port, because the device's answers match the grant. |
 | Agent restart | `NewWireGuard` deletes and recreates the table (closed until the next sync reinstalls the snapshot). |
 | Agent death | Elements keep their kernel timeouts, so access still ends at the grant's deadline with no agent process running (W3). |
 
@@ -29,6 +31,20 @@ Strict mode is now enforced on the data plane as well: once a strict grant has
 gone without controller contact for `max_offline`, the agent removes its rule
 (`Remove`), and it applies it again with the remaining TTL after a good sync.
 The simulator gets the same calls, so the unit test checks this too.
+
+## UDP and IPv6 services
+
+A service address is `10.20.0.15:443` (TCP), `10.20.0.15:53/udp`, `[fd00:20::15]:443` or `[fd00:20::15]:53/udp`.
+
+- **A device's IPv6 tunnel address follows from its IPv4 one**: the same 32 bits at the end of `fd53:6772:616e:7400::/96`, so 100.64.0.2 is also
+  `fd53:6772:616e:7400::6440:2`. The IPv4 address is signed into the grant and never reused, so the same holds for the IPv6 one.
+- **The gateway needs three things for IPv6 services**: the address `fd53:6772:616e:7400::6440:1/96` on its WireGuard interface (next to
+  `100.64.0.1/24`), `net.ipv6.conf.all.forwarding=1`, and services whose IPv6 route to `fd53:6772:616e:7400::/96` goes through it.
+- **Devices need a new WireGuard file** after the first IPv6 service, because their own IPv6 address is in it.
+- **UDP has no "open connection"**, but every packet is checked, so a conversation ends with the grant all the same.
+- **A guarded UDP service that is also a client** and always sends from its own port (some NTP servers do) gets no answers through the
+  gateway, because those answers look like traffic to the service.
+- **Update every gateway before adding the first UDP or IPv6 service.** An older gateway refuses such an address and reports a problem.
 
 ## A ready WireGuard file for each device
 
@@ -126,7 +142,7 @@ namespace changes.
 
 ## Not done
 
-- IPv6, UDP services, and service CIDRs (only IPv4 TCP host:port).
+- Port ranges and whole networks as one service.
 - The kernel WireGuard module was used between virtual machines: the break-out lab, and a gateway in
   Docker on a bad network (last on 2026-12-29). The suites above use wireguard-go; the code path is the
   same wgctrl API.

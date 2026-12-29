@@ -96,14 +96,17 @@ failure with its root cause and every skip with its reason: [HARD_TESTS_REPORT.m
 
 Also checked on this version (29 December 2026):
 
-- `go test -race`: 0 data races. 13 fuzz targets, about 2.4 million random inputs: 0 crashes. `govulncheck`: 0 known vulnerabilities.
-- **370 bugs planted on purpose** in the security code ([`tests/hard/mutation`](tests/hard/mutation/)): the tests caught 338; the other 32 change
+- `go test -race`: 0 data races. 14 fuzz targets, about 2.3 million random inputs: 0 crashes. `govulncheck`: 0 known vulnerabilities.
+- **435 bugs planted on purpose** in the security code ([`tests/hard/mutation`](tests/hard/mutation/)): the tests caught 399; the other 36 change
   nothing in what the program does, each with its reason written down.
-- Every page and button in real Chrome: 64 of 64, and again 64 of 64 with the Windows program running under Wine.
+- Every page and button in real Chrome: 72 of 72, and again 72 of 72 with the Windows program running under Wine.
 - The log's chain and an encrypted backup judged by Python and the official `age` program: 9 of 9.
 - Four virtual machines with their own kernels, kernel WireGuard and a user who tries to break out: 24 of 24, and 12 of 12 with power cuts.
+- The same four machines with a service of each kind (TCP and UDP, IPv4 and IPv6), a broken-into service that attacks the laptop, a service that is
+  removed and added again, and a spare gateway: 48 of 48.
+- The data of v0.5.0 opened in this version, and an older gateway with the new server: 15 of 15.
 - A real gateway in Docker on a machine of its own, a bad network (20% loss, cuts), and its clock moved an hour: 41 of 41.
-- Windows 11, real clicks in Chrome: sign in, give, revoke while cut off, ask, approve, add a gateway, log: all passed.
+- Windows 11, real clicks in Chrome, on v0.5.0: sign in, give, revoke while cut off, ask, approve, add a gateway, log: all passed.
 
 The first run of the suite found 8 real bugs (36 failing checks); each was fixed and the whole suite re-run.
 Measured on Linux: revoke → traffic blocked in 0.83–0.98 s; strict mode (6 s offline limit) closes access 6.0–6.3 s
@@ -113,9 +116,11 @@ Run it yourself on Linux as root: `make hard`.
 
 ## Honest limitations
 
-- **TCP over IPv4 only.** A service is one `host:port`. No UDP, no IPv6.
-- **One agent per service.** No high availability for the gateway; if the agent is down, access ends at the signed
-  expiry (it fails closed), but new grants wait for it.
+- **A service is one address, one port and one protocol**: TCP or UDP, over IPv4 or IPv6. No port ranges, no whole networks. A machine
+  that has both an IPv4 and an IPv6 address needs one service for each, or the other address stays unguarded.
+- **One gateway per service.** No automatic standby; if the agent is down, access ends at the signed
+  expiry (it fails closed), but new grants wait for it. A spare machine can take over with a **New gateway file**
+  ([how](docs/how-to-use/en/05-real-use.md#a-spare-gateway)).
 - **Real blocking on Linux only.** Windows and macOS run a simulated gateway, clearly labelled.
 - **A fronted service is reachable only through the tunnel.** The gateway drops
   traffic to a service it fronts that did not arrive on the WireGuard interface,
@@ -146,7 +151,8 @@ Run it yourself on Linux as root: `make hard`.
   blocks it.
 - **You install WireGuard on the gateway yourself**, then type its public key and address in Setup.
 - **Wine is not Windows, and macOS was not run** on this version.
-- **No external security review yet.** The hard tests are written by the same project.
+- **No security review by an outside company yet.** Before v0.6.0 Claude, which also built it, attacked it from a fresh start; what it
+  found is fixed, each with a test ([the list](docs/SECURITY_REVIEW.md)). The hard tests are written by the same project.
 
 ## Future work
 
@@ -155,7 +161,6 @@ These are planned and **not built yet**:
 - A trial on a real network between separate computers.
 - More than one agent per service (high availability).
 - Postgres as a database option.
-- IPv6 and UDP services.
 - Zero-downtime upgrades.
 - An external penetration test.
 
@@ -198,13 +203,13 @@ On Debian or Ubuntu the tests need `sudo apt install golang-go make nftables ipr
 Not root, or no `nft`? The tests that use the real firewall are skipped and say why.
 
 ```bash
-make test     # go test -count=1 ./...   (152 tests incl. the WireGuard/nftables tests in a netns, ~2 min as root)
+make test     # go test -count=1 ./...   (185 tests incl. the WireGuard/nftables tests in a netns, ~2 min as root)
 make demo     # fake-clock acceptance scenarios (31 checks)
 make live     # real processes and real clocks over HTTP, simulated enforcement (28 checks, ~60 s)
 make live-wg  # REAL enforcement: WireGuard tunnel + kernel nftables in a throwaway netns (63 checks, a few minutes, root)
 make live-oidc # console SSO against a REAL Dex v2.46.1 over HTTPS (16 checks; builds Dex once, see docs/OIDC.md)
 make hard     # hard tests with independent oracles, see HARD_TESTS_REPORT.md (root for enforcement and chaos)
-python3 tests/hard/mutation/run.py   # plants 370 bugs in a copy and checks that the tests notice (~10 min)
+python3 tests/hard/mutation/run.py   # plants 435 bugs in a copy and checks that the tests notice (~10 min)
 ```
 
 ### Run it as a service: Docker or systemd

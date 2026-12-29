@@ -47,8 +47,8 @@ Asking and approving, a reason for every access, company sign-in, encrypted back
 
 ## Where we are behind
 
-Outside security review, apps for devices, a standby gateway, a spare server, UDP and IPv6, and passing any router without an open
-port. Above all: **no company has used it yet**.
+A security review by an outside company, apps for devices, an automatic standby gateway, a spare server, and passing any router
+without an open port. Above all: **no company has used it yet**.
 
 ## Where we do not compete, on purpose
 

@@ -14,6 +14,7 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
 	"github.com/ahmedshaaban57/sessiongrant/internal/store"
+	"github.com/ahmedshaaban57/sessiongrant/internal/svcaddr"
 )
 
 // Managing people, devices and services from the console.
@@ -139,6 +140,9 @@ func (c *Controller) Offboard(ctx context.Context, actorID, userID, reason strin
 		return nil, err
 	}
 	// Sign-in goes first, so nothing new can be requested meanwhile.
+	if err := c.st.PutSetting(ctx, store.OffboardedSetting(u.ID), []byte(c.Now().Format(time.RFC3339))); err != nil {
+		return nil, err
+	}
 	if err := c.st.DeleteSetting(ctx, "user_token_sha256:"+u.ID); err != nil {
 		return nil, err
 	}
@@ -204,7 +208,7 @@ func (c *Controller) AddDevice(ctx context.Context, actorID, userID, name, publi
 	return c.registerDevice(ctx, actor.Email, userID, name, key)
 }
 
-// AddService registers a service (IPv4 address and TCP port) behind a gateway.
+// AddService registers a service behind a gateway. See svcaddr for addresses.
 func (c *Controller) AddService(ctx context.Context, actorID, name, addr, agentID string, maxOffline time.Duration) (store.Service, error) {
 	actor, err := c.requireAdmin(ctx, actorID)
 	if err != nil {
@@ -213,13 +217,15 @@ func (c *Controller) AddService(ctx context.Context, actorID, name, addr, agentI
 	if err := checkName("service", name); err != nil {
 		return store.Service{}, err
 	}
-	ap, err := netip.ParseAddrPort(strings.TrimSpace(addr))
-	if err != nil || !ap.Addr().Is4() || ap.Port() == 0 || ap.Addr().IsUnspecified() || ap.Addr().IsMulticast() {
-		return store.Service{}, fmt.Errorf("%w: the address must be an IPv4 address and a TCP port, like 10.20.0.15:443", ErrBadInput)
+	ap, err := svcaddr.Parse(strings.TrimSpace(addr))
+	if err != nil || ap.Usable() != nil {
+		return store.Service{}, fmt.Errorf("%w: the address must be one machine's IP address and a port, like 10.20.0.15:443, 10.20.0.15:53/udp or [fd00:20::15]:443", ErrBadInput)
 	}
 	// Addresses in the tunnel range are the gateway and other people's devices.
-	if c.cfg.TunnelPrefix.Contains(ap.Addr()) {
-		return store.Service{}, fmt.Errorf("%w: %s is inside the tunnel range %s, which belongs to devices", ErrBadInput, ap.Addr(), c.cfg.TunnelPrefix)
+	for _, p := range []netip.Prefix{c.cfg.TunnelPrefix, svcaddr.Tunnel6Prefix} {
+		if p.Contains(ap.Addr()) {
+			return store.Service{}, fmt.Errorf("%w: %s is inside the tunnel range %s, which belongs to devices", ErrBadInput, ap.Addr(), p)
+		}
 	}
 	if maxOffline < 0 || maxOffline > c.cfg.MaxGrantDuration {
 		return store.Service{}, fmt.Errorf("%w: max offline must be between 0 (best effort) and %s", ErrBadDuration, c.cfg.MaxGrantDuration)
@@ -227,6 +233,9 @@ func (c *Controller) AddService(ctx context.Context, actorID, name, addr, agentI
 	ag, err := c.st.GetAgent(ctx, agentID)
 	if err != nil {
 		return store.Service{}, err
+	}
+	if ag.RemovedAt != nil {
+		return store.Service{}, fmt.Errorf("%w: this gateway was removed", ErrBadInput)
 	}
 	_, _, svcs, _, err := c.st.Directory(ctx)
 	if err != nil {

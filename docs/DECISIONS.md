@@ -24,4 +24,8 @@ The choices behind the program and why they were made. Missing numbers were abou
 | D27 | v0.5.0 | A pending request ends after 24 hours. | An old request approved by mistake opens a door nobody needs any more. |
 | D28 | v0.5.0 | Left out: UDP and IPv6, a standby gateway, Postgres, notifications, session recording, device health checks, rate limiting, an Arabic interface. | Each belongs to a different product or needs its own round of real tests; the reasons are in docs/how-we-make (chapter 11). |
 | D29 | after v0.5.0 | A real gateway in Docker uses the host's network and only `NET_ADMIN`; WireGuard stays on the host. | The rules must be in the kernel that forwards the traffic. A container network of its own would hide it from them. |
+| D30 | v0.6.0 | UDP and IPv6 services, which D28 left out. Four pairs of kernel sets instead of one set with the protocol in the key. | A plant or an office has DNS, SNMP and IPv6. The TCP and IPv4 rules stay as they were, so an upgraded gateway can read what the old one left. |
+| D31 | v0.6.0 | A device's IPv6 tunnel address is computed from its IPv4 one. | Nothing new to assign, sign or reuse by mistake. |
+| D32 | v0.6.0 | Services and gateways are removed, not edited. | A grant is signed for one address and confirmed by one gateway. An edit would leave open access at the old address that no page shows. |
+| D33 | v0.6.0 | Still no automatic standby gateway; a spare by hand is documented and tested. | Two live gateways for one service means that a revoke is confirmed only when both answer, and the broken one is the one that cannot. The honest "Revoke pending" would then be the normal state. |
 

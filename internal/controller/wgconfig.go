@@ -14,6 +14,7 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
 	"github.com/ahmedshaaban57/sessiongrant/internal/store"
+	"github.com/ahmedshaaban57/sessiongrant/internal/svcaddr"
 )
 
 // WireGuard files for devices.
@@ -69,6 +70,9 @@ func (c *Controller) SetGatewayWireGuard(ctx context.Context, actorID, agentID, 
 	if err != nil {
 		return store.Agent{}, err
 	}
+	if ag.RemovedAt != nil {
+		return store.Agent{}, fmt.Errorf("%w: this gateway was removed", ErrBadInput)
+	}
 	_, devs, _, agents, err := c.st.Directory(ctx)
 	if err != nil {
 		return store.Agent{}, err
@@ -105,14 +109,19 @@ func (c *Controller) DeviceWireGuard(ctx context.Context, d store.Device) (strin
 	if err != nil {
 		return "", err
 	}
-	addr := map[string]netip.Addr{}
+	addr, v6 := map[string]netip.Addr{}, false
 	for _, s := range svcs {
-		if ap, err := netip.ParseAddrPort(s.Address); err == nil {
-			addr[s.ID] = ap.Addr()
+		if a, err := svcaddr.Parse(s.Address); err == nil {
+			addr[s.ID] = a.Addr()
+			v6 = v6 || a.Addr().Is6()
 		}
 	}
+	own := d.TunnelIP + "/32"
+	if ip, err := netip.ParseAddr(d.TunnelIP); err == nil && v6 {
+		own += ", " + svcaddr.Tunnel6(ip).String() + "/128"
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "# WireGuard settings for %s\n[Interface]\nPrivateKey = %s\nAddress = %s/32\n", d.Name, PrivateKeyPlaceholder, d.TunnelIP)
+	fmt.Fprintf(&b, "# WireGuard settings for %s\n[Interface]\nPrivateKey = %s\nAddress = %s\n", d.Name, PrivateKeyPlaceholder, own)
 	peers, routed := 0, map[netip.Addr]string{}
 	for _, a := range agents {
 		if a.WGPublicKey == "" {
@@ -137,7 +146,7 @@ func (c *Controller) DeviceWireGuard(ctx context.Context, d store.Device) (strin
 		slices.SortFunc(ips, netip.Addr.Compare)
 		allowed := make([]string, len(ips))
 		for i, ip := range ips {
-			allowed[i] = ip.String() + "/32"
+			allowed[i] = netip.PrefixFrom(ip, ip.BitLen()).String()
 		}
 		fmt.Fprintf(&b, "\n[Peer]\nPublicKey = %s\nEndpoint = %s\nAllowedIPs = %s\nPersistentKeepalive = 25\n", a.WGPublicKey, a.WGEndpoint, strings.Join(allowed, ", "))
 		peers++

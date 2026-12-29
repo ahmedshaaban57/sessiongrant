@@ -19,9 +19,9 @@ leaves 22 closed.
 means every packet is checked and either passed or dropped.
 
 **TCP and UDP.** TCP is like a phone call: the other side must answer first, and everything arrives in order. UDP is
-like posting letters: you send and do not wait. *In the project:* TCP services only.
+like posting letters: you send and do not wait. *In the project:* a service is one or the other. The gateway checks every packet of both.
 
-**IPv4 and IPv6.** The older short addresses (`10.0.0.1`) and the newer long ones. *In the project:* IPv4 only.
+**IPv4 and IPv6.** The older short addresses (`10.0.0.1`) and the newer long ones. *In the project:* a service can have either. A device has one of each inside the tunnel.
 
 **localhost, `127.0.0.1`.** "This same machine". Nobody outside can reach a program that listens there. *In the
 project:* on your own computer the console is at `https://127.0.0.1:8443`.

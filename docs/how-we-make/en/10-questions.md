@@ -189,7 +189,7 @@ too, so anything else will be found out.
 
 **How do you know it is right?**
 Most of the hard checks are judged by something other than our program. The first run exposed 8 bugs, and we published them. We also
-planted 370 bugs in the security code: the tests caught every one that changes anything. It is still
+planted 435 bugs in the security code: the tests caught every one that changes anything. It is still
 not full certainty: nobody outside has reviewed it.
 
 **What was the most dangerous bug?**

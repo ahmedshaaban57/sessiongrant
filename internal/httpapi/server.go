@@ -66,6 +66,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/agents", s.admin(s.fresh(s.createGateway)))
 	mux.HandleFunc("POST /api/agents/{id}/file", s.admin(s.fresh(s.replaceGatewayFile)))
 	mux.HandleFunc("POST /api/services/{id}/mode", s.admin(s.fresh(s.serviceMode)))
+	mux.HandleFunc("POST /api/services/{id}/remove", s.admin(s.fresh(s.removeService)))
+	mux.HandleFunc("POST /api/agents/{id}/remove", s.admin(s.fresh(s.removeGateway)))
 	mux.HandleFunc("GET /api/requests", s.admin(s.listRequests))
 	mux.HandleFunc("POST /api/requests", s.admin(s.createRequest))
 	mux.HandleFunc("POST /api/requests/{id}/approve", s.admin(s.fresh(s.approveRequest)))
@@ -149,6 +151,8 @@ type apiError struct {
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store") // names, access and the CSRF value
 	w.WriteHeader(code)
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
@@ -196,7 +200,7 @@ func fail(w http.ResponseWriter, err error) {
 		code = http.StatusBadRequest
 	case errors.Is(err, controller.ErrEngineersOnly), errors.Is(err, controller.ErrSelfApproval), errors.Is(err, controller.ErrSelfGrant):
 		code = http.StatusForbidden
-	case errors.Is(err, controller.ErrExists), errors.Is(err, controller.ErrNoGatewayAddress), errors.Is(err, controller.ErrAlreadyRevoked), errors.Is(err, controller.ErrAlreadyExpired), errors.Is(err, controller.ErrRequestDecided), errors.Is(err, controller.ErrRequestExpired):
+	case errors.Is(err, controller.ErrExists), errors.Is(err, controller.ErrServiceRemoved), errors.Is(err, controller.ErrGatewayInUse), errors.Is(err, controller.ErrGatewayNotSilent), errors.Is(err, controller.ErrNoGatewayAddress), errors.Is(err, controller.ErrAlreadyRevoked), errors.Is(err, controller.ErrAlreadyExpired), errors.Is(err, controller.ErrRequestDecided), errors.Is(err, controller.ErrTooManyRequests), errors.Is(err, controller.ErrRequestExpired):
 		code = http.StatusConflict
 	}
 	writeJSON(w, code, apiError{Error: err.Error()})
@@ -351,7 +355,8 @@ func (s *Server) directory(w http.ResponseWriter, r *http.Request, actor store.U
 	}
 	type userView struct {
 		store.User
-		HasToken bool `json:"has_token"`
+		HasToken   bool `json:"has_token"`
+		Offboarded bool `json:"offboarded"`
 	}
 	uv := []userView{}
 	for _, x := range u {
@@ -360,7 +365,12 @@ func (s *Server) directory(w http.ResponseWriter, r *http.Request, actor store.U
 			fail(w, err)
 			return
 		}
-		uv = append(uv, userView{x, ok})
+		off, err := s.C.Store().Offboarded(r.Context(), x.ID)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		uv = append(uv, userView{x, ok, off})
 	}
 	av := []agentView{}
 	for _, x := range a {

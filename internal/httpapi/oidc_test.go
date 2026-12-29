@@ -255,8 +255,8 @@ func TestSSORefusals(t *testing.T) {
 			denied++
 		}
 	}
-	if denied != 3 {
-		t.Fatalf("login_denied events = %d, want 3", denied)
+	if denied != 1 { // only the one whose identity was proved; the other two could be anybody
+		t.Fatalf("login_denied events = %d, want 1", denied)
 	}
 }
 

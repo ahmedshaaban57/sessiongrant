@@ -25,6 +25,13 @@ var ErrRequestDecided = store.ErrNotPending
 // Config.RequestTTL.
 var ErrRequestExpired = errors.New("controller: this request waited too long for a decision and has expired; ask for a new one")
 
+// MaxWaitingRequests is how many undecided requests one person may have. They
+// are kept for good, and every administrator's page shows them.
+const MaxWaitingRequests = 20
+
+// ErrTooManyRequests is returned beyond MaxWaitingRequests.
+var ErrTooManyRequests = fmt.Errorf("controller: %d of your requests are already waiting; an administrator has to decide some first", MaxWaitingRequests)
+
 // RequestStatus is the request's status now: pending, approved, denied or
 // expired. Expiry is worked out here and never stored.
 func (c *Controller) RequestStatus(r store.AccessRequest) string {
@@ -54,6 +61,9 @@ func (c *Controller) RequestAccess(ctx context.Context, requesterID, deviceID, s
 	if err != nil {
 		return store.AccessRequest{}, err
 	}
+	if svc.RemovedAt != nil {
+		return store.AccessRequest{}, ErrServiceRemoved
+	}
 	if d <= 0 || d > c.cfg.MaxGrantDuration {
 		return store.AccessRequest{}, fmt.Errorf("%w: %s (max %s)", ErrBadDuration, d, c.cfg.MaxGrantDuration)
 	}
@@ -63,7 +73,16 @@ func (c *Controller) RequestAccess(ctx context.Context, requesterID, deviceID, s
 	now := c.Now()
 	r := store.AccessRequest{ID: store.NewID("req"), RequesterID: u.ID, DeviceID: dev.ID, ServiceID: svc.ID, Duration: d, Reason: reason,
 		Status: "pending", CreatedAt: now}
+	since := time.Time{}
+	if c.cfg.RequestTTL > 0 {
+		since = now.Add(-c.cfg.RequestTTL)
+	}
 	err = c.st.InTx(ctx, func(tx *store.Tx) error {
+		if n, err := tx.WaitingRequests(ctx, u.ID, since); err != nil {
+			return err
+		} else if n >= MaxWaitingRequests {
+			return ErrTooManyRequests
+		}
 		if err := tx.InsertRequest(ctx, r); err != nil {
 			return err
 		}
@@ -76,8 +95,8 @@ func (c *Controller) RequestAccess(ctx context.Context, requesterID, deviceID, s
 // ApproveRequest approves a pending request and issues the grant, in one
 // transaction with the decision.
 func (c *Controller) ApproveRequest(ctx context.Context, adminID, requestID, note string) (store.Grant, error) {
-	if len(note) > MaxReasonLen {
-		return store.Grant{}, ErrReasonTooLong
+	if err := checkNote(note); err != nil {
+		return store.Grant{}, err
 	}
 	r, err := c.decidePrecheck(ctx, adminID, requestID)
 	if err != nil {
@@ -89,7 +108,7 @@ func (c *Controller) ApproveRequest(ctx context.Context, adminID, requestID, not
 	// back: no grant row ever exists for a request that was not approved by
 	// this call, so nothing has to be withdrawn afterwards.
 	g, grantEv, err := c.prepareGrant(ctx, IssueRequest{ActorID: adminID, UserID: r.RequesterID, DeviceID: r.DeviceID, ServiceID: r.ServiceID,
-		Duration: r.Duration, Reason: fmt.Sprintf("%s (approved request %s)", r.Reason, r.ID)})
+		Duration: r.Duration, Reason: r.Reason, request: r.ID})
 	if err != nil {
 		return g, err
 	}
@@ -146,7 +165,11 @@ func (c *Controller) decidePrecheck(ctx context.Context, adminID, requestID stri
 	if err != nil {
 		return r, err
 	}
-	if r.RequesterID == adminID {
+	requester, err := c.st.GetUser(ctx, r.RequesterID)
+	if err != nil {
+		return r, err
+	}
+	if samePerson(requester, admin) {
 		return r, ErrSelfApproval
 	}
 	switch c.RequestStatus(r) {

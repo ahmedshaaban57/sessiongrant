@@ -790,15 +790,25 @@ func TestVerifyPutsBackMissingPeer(t *testing.T) {
 	if rep, err := r.wg.Verify(); err != nil || !strings.Contains(rep, "1 device(s)") {
 		t.Fatalf("Verify said %q, %v", rep, err)
 	}
-	if present, n := peerAllowedIPs(t, r.laptop); !present || n != 1 {
+	if present, n := peerAllowedIPs(t, r.laptop); !present || n != 2 { // its IPv4 and its IPv6 tunnel address
 		t.Fatalf("peer not restored: present=%v allowed-ips=%d", present, n)
 	}
 }
+
+// lanIn runs a command on the machine that lan made.
+var lanIn string
 
 // lan adds a second network namespace joined to this one by a veth pair, as an
 // ordinary machine on the gateway's local network, and returns a function that
 // tries a TCP connection from there.
 func lan(t *testing.T) func(addr string) bool {
+	t.Helper()
+	reach, _ := lanPID(t)
+	return reach
+}
+
+// lanPID is lan, and also returns a process in that machine's namespace.
+func lanPID(t *testing.T) (func(addr string) bool, int) {
 	t.Helper()
 	if _, err := exec.LookPath("ip"); err != nil {
 		t.Skip("ip(8) not found")
@@ -818,11 +828,17 @@ func lan(t *testing.T) func(addr string) bool {
 	sh("ip link add lan0 type veth peer name eth0 netns " + pid)
 	sh("ip addr add 192.168.77.1/24 dev lan0 && ip link set lan0 up && ip link set lo up")
 	in := "nsenter -t " + pid + " -n "
+	lanIn = in
 	sh(in + "ip addr add 192.168.77.2/24 dev eth0 && " + in + "ip link set eth0 up && " + in + "ip route add default via 192.168.77.1")
 	return func(addr string) bool {
 		host, port, _ := strings.Cut(addr, ":")
 		return exec.Command("sh", "-c", in+"timeout 2 bash -c 'exec 3<>/dev/tcp/"+host+"/"+port+"'").Run() == nil
-	}
+	}, peer.Process.Pid
+}
+
+func lastLine(b []byte) string {
+	l := strings.Split(strings.TrimSpace(string(b)), "\n")
+	return l[len(l)-1]
 }
 
 // TestServiceOnTheGatewayItselfIsTunnelOnly: a fronted service that runs on

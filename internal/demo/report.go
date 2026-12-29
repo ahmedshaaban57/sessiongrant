@@ -19,6 +19,16 @@ func fmtT(t *time.Time) string {
 	return t.UTC().Format("2006-01-02 15:04:05Z")
 }
 
+// clean makes text that people or gateways sent safe for a terminal.
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if store.Unprintable(r) {
+			return '\uFFFD'
+		}
+		return r
+	}, s)
+}
+
 func ackLine(r *store.EnforcementReport) string {
 	if r == nil {
 		return "not confirmed"
@@ -34,10 +44,10 @@ func ackLine(r *store.EnforcementReport) string {
 func PrintGrantStatus(w io.Writer, s controller.GrantStatus) {
 	g := s.Grant
 	fmt.Fprintf(w, "  Grant %s  =>  %s\n", g.ID, s.Status)
-	fmt.Fprintf(w, "    %s\n", s.Explanation)
-	fmt.Fprintf(w, "    who has access   : %s <%s>\n", s.User.Name, s.User.Email)
+	fmt.Fprintf(w, "    %s\n", clean(s.Explanation))
+	fmt.Fprintf(w, "    who has access   : %s <%s>\n", clean(s.User.Name), s.User.Email)
 	fmt.Fprintf(w, "    granted by       : %s <%s> at %s\n", s.GrantedBy.Name, s.GrantedBy.Email, fmtT(&g.IssuedAt))
-	fmt.Fprintf(w, "    reason           : %s\n", g.Reason)
+	fmt.Fprintf(w, "    reason           : %s\n", clean(g.Reason))
 	fmt.Fprintf(w, "    device           : %s (wg key %s…)\n", s.Device.Name, s.Device.WGPublicKey[:12])
 	fmt.Fprintf(w, "    service          : %s (%s) via agent %s\n", s.Service.Name, s.Service.Address, s.Agent.Name)
 	fmt.Fprintf(w, "    expires          : %s (controller clock)\n", fmtT(&g.ExpiresAt))
@@ -52,7 +62,7 @@ func PrintGrantStatus(w io.Writer, s controller.GrantStatus) {
 	fmt.Fprintf(w, "    CONTROL PLANE RECORDED\n")
 	fmt.Fprintf(w, "      state          : %s\n", s.Recorded)
 	if g.Revocation != nil {
-		fmt.Fprintf(w, "      revoked        : by %s at %s (%s)\n", s.RevokedBy.Name, fmtT(&g.Revocation.RevokedAt), g.Revocation.Reason)
+		fmt.Fprintf(w, "      revoked        : by %s at %s (%s)\n", s.RevokedBy.Name, fmtT(&g.Revocation.RevokedAt), clean(g.Revocation.Reason))
 	}
 	fmt.Fprintf(w, "      grant sent     : %s\n", fmtT(s.GrantSentAt))
 	if g.Revocation != nil {
@@ -87,14 +97,14 @@ func PrintAudit(ctx context.Context, w io.Writer, st *store.Store, f store.Audit
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "    #\tcontroller time\tactor\tevent\tgrant\tdetail")
 	for _, e := range ctrl {
-		fmt.Fprintf(tw, "    %d\t%s\t%s\t%s\t%s\t%s\n", e.ID, fmtT(&e.RecordedAt), e.Actor, e.Kind, dash(e.GrantID), e.Message)
+		fmt.Fprintf(tw, "    %d\t%s\t%s\t%s\t%s\t%s\n", e.ID, fmtT(&e.RecordedAt), clean(e.Actor), e.Kind, dash(e.GrantID), clean(e.Message))
 	}
 	tw.Flush()
 	fmt.Fprintf(w, "\n  AUDIT: ENFORCEMENT AGENT CONFIRMED (%d events; reported by the agent, agent clock + receipt time)\n", len(ag))
 	tw = tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "    #\tagent seq\tagent time\treceived (ctrl)\tevent\tgrant\tdetail")
 	for _, e := range ag {
-		fmt.Fprintf(tw, "    %d\t%d\t%s\t%s\t%s\t%s\t%s\n", e.ID, *e.AgentSeq, fmtT(e.AgentTime), fmtT(&e.RecordedAt), e.Kind, dash(e.GrantID), e.Message)
+		fmt.Fprintf(tw, "    %d\t%d\t%s\t%s\t%s\t%s\t%s\n", e.ID, *e.AgentSeq, fmtT(e.AgentTime), fmtT(&e.RecordedAt), e.Kind, dash(e.GrantID), clean(e.Message))
 	}
 	tw.Flush()
 	return nil

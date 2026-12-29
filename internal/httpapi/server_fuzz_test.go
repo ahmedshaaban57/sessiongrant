@@ -231,6 +231,7 @@ func FuzzApproveRequest(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		defer z.e.Ctrl.DenyRequest(ctx, z.e.Admin.ID, rq.ID, "still waiting") // a person may leave only a few open
 		verb := "approve"
 		if deny {
 			verb = "deny"

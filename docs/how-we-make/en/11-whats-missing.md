@@ -8,7 +8,8 @@ Stating your limits before anyone asks is part of defending a project. This is t
 - **Not tried between separate computers on a real network.** The closest was virtual machines on one computer
   ([step 37](04-the-story.md)), also with delay, loss and cuts ([step 46](04-the-story.md)).
   - One Linux machine as the gateway, one laptop, and the ready file from **Setup** **(suggested)**.
-- **No outside security review.** Whoever wrote the code also wrote the tests.
+- **No security review by an outside company.** Claude, which also built it, attacked it from a fresh start ([step 49](04-the-story.md)) and
+  found real holes, now closed. It is still no human specialist.
   - A specialist's penetration test **(suggested)**. `SECURITY.md` says how to report a problem.
 
 ## B. Limits of the protection
@@ -32,8 +33,9 @@ which limits attempts.
 
 | Not there | Why |
 |---|---|
-| UDP and IPv6 | A service is an IPv4 address and a TCP port. Each new kind needs real tests like the ones we have, and a mistake here is an open door |
-| Standby gateway, several servers, Postgres | First somebody must decide who is right when two of them disagree. That is a project of its own |
+| Automatic standby gateway | With two live gateways, a revoke is confirmed only when both answer, and the broken one is the one that cannot. A spare machine by hand is in [the guide](../../how-to-use/en/05-real-use.md) |
+| Several servers, Postgres | First somebody must decide who is right when two of them disagree. That is a project of its own |
+| Port ranges and whole networks | One grant opens one door. That is the point |
 | E-mail or Slack notices | They need an account and a new secret on the server. Problems and requests are shown on the page |
 | Session recording | We stand **in front of** the service and cannot see inside. That is the job of a tool like Teleport |
 | Checking the health of devices | Needs our own program on every laptop |
@@ -50,8 +52,7 @@ which limits attempts.
 
 1. A real Linux gateway on a real network.
 2. An outside security review.
-3. A standby gateway for the same service.
-4. IPv6 and UDP.
+3. An automatic standby gateway.
 
 The first two answer the main question: does it work **outside the lab**? Features added before that bring more places for
 mistakes and help nobody.

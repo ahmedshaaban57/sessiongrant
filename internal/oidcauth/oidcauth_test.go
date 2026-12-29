@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -252,5 +253,44 @@ func TestNewRejectsConfigWithNoGroups(t *testing.T) {
 	defer idp.Close()
 	if _, err := oidcauth.New(context.Background(), oidcauth.Config{Issuer: idp.URL, ClientID: "pacp", RedirectURL: redirect}, nil, nil); err == nil {
 		t.Fatal("config with no groups accepted")
+	}
+}
+
+func TestNewNeedsEverySetting(t *testing.T) {
+	e := setup(t)
+	full := oidcauth.Config{Issuer: e.idp.URL, ClientID: "pacp", RedirectURL: redirect, AdminGroups: []string{"a"}}
+	for name, drop := range map[string]func(*oidcauth.Config){"issuer": func(c *oidcauth.Config) { c.Issuer = "" }, "client": func(c *oidcauth.Config) { c.ClientID = "" }, "redirect": func(c *oidcauth.Config) { c.RedirectURL = "" }} {
+		cfg := full
+		drop(&cfg)
+		if _, err := oidcauth.New(e.ctx, cfg, e.st, nil); err == nil || !strings.Contains(err.Error(), "are required") {
+			t.Errorf("without %s: %v", name, err)
+		}
+	}
+}
+
+func TestMapUserNeedsAVerifiedEmail(t *testing.T) {
+	e := setup(t)
+	c := oidcauth.Claims{Issuer: e.idp.URL, Subject: "x", Email: "x@example.com", EmailVerified: true, Groups: []string{"pacp-engineers"}}
+	for name, bad := range map[string]func(*oidcauth.Claims){"not verified": func(c *oidcauth.Claims) { c.EmailVerified = false }, "no e-mail": func(c *oidcauth.Claims) { c.Email = "" }} {
+		b := c
+		bad(&b)
+		if _, err := e.a.MapUser(e.ctx, b); !errors.Is(err, oidcauth.ErrEmailUnverified) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestNamesFromTheProvider(t *testing.T) {
+	e := setup(t)
+	long := strings.Repeat("n", 100)
+	for _, c := range []struct{ in, want string }{{"Mona Ali", "Mona Ali"}, {"", "x@example.com"}, {"Mona\x1b[2J\u202e \xff", "Mona[2J"}, {long, long}, {long + "n", long}, {"منى علي", "منى علي"}} {
+		out, err := e.a.MapUser(e.ctx, oidcauth.Claims{Issuer: e.idp.URL, Subject: "x", Email: "x@example.com", EmailVerified: true, Name: c.in, Groups: []string{"pacp-engineers"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept, err := e.st.GetUser(e.ctx, out.User.ID)
+		if err != nil || out.User.Name != c.want || kept.Name != c.want {
+			t.Errorf("name %q became %q and was kept as %q, want %q (%v)", c.in, out.User.Name, kept.Name, c.want, err)
+		}
 	}
 }

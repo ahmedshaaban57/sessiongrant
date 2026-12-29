@@ -565,4 +565,40 @@ link, and it did not wait the 15 seconds WireGuard needs after a revoke.
 
 **What is still not proven:** all of this ran on one computer. Real cables, routers and Wi-Fi can surprise.
 
+### Step 47: UDP, IPv6 and removing things
+
+- **Why:** a real network has DNS (UDP) and IPv6 addresses, and until now a wrong service address could never be taken off the list.
+- **How it works in the kernel:** four pairs of lists, one for each kind of service, instead of one longer list. The first pair did not change, so
+  a gateway that is upgraded can read what the old version left behind.
+- **IPv6 inside the tunnel:** each device's address is computed from its old one, so there is nothing new to hand out or mix up.
+- **No editing.** Access is signed for one address. If an address could be edited, the door of the old one could stay open while the page shows
+  the new one. So you remove and add again, and removing revokes.
+- **A trap in the lab:** the first full run failed 8 checks, all IPv6. The same checks also failed without our program. The cloud machine itself
+  dropped IPv6 between the virtual machines. We fixed the lab, not the test.
+
+### Step 48: a spare gateway, but not an automatic one
+
+Two gateways that both hold the same door sound better. But then a revoke is only confirmed when **both** answer, and the broken one is the one
+that cannot. So the page would often say "pending". We wrote and tested another way: the machine dies, a spare with the same settings starts, and
+access that was open comes back by itself.
+
+### Step 49: reviewed as if by a stranger
+
+Claude, which also built the project, made a fresh start: only the public copy, no knowledge of the work. It chose who might attack and from where, and proved each
+idea on an isolated copy before calling it a problem. It found real ones, and each fix has a test that fails without it:
+
+- **A service that was broken into could connect back to the engineer's laptop** while access was open, by sending from its own port. The
+  gateway took it for an answer. Now only answers to something the device started may go out through the tunnel. For UDP too.
+- **Somebody who was offboarded could come back through company sign-in** if their account there still worked. Now they stay out until an
+  administrator gives them a new token.
+- **One person could be two administrators** by writing the e-mail address in other letter case, and so approve their own request.
+- **A device being retired** at the same moment as somebody gave it access could keep that access.
+- **A stolen gateway file could break the log** with impossible report numbers, times or huge texts. Strangers could fill it with failed sign-ins.
+- **Removing every signature from the log** and starting again looked fine to `audit-verify`. Now it says so.
+
+It then attacked the new UDP and IPv6 rules with 11 disguised shapes of packets, such as tiny fragments in the wrong order. All were stopped.
+The whole list, with what was not fixed and why: [SECURITY_REVIEW.md](../../SECURITY_REVIEW.md).
+
+This is not the same as an outside company. It is the same AI that built it, and nobody signs for the result.
+
 Next: [5. Everything done on GitHub](05-github.md)

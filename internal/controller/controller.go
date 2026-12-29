@@ -12,8 +12,11 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"math"
 	"net/netip"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
@@ -92,7 +95,7 @@ func New(ctx context.Context, st *store.Store, clk clock.Clock, cfg Config) (*Co
 		return nil, fmt.Errorf("controller: start the audit chain: %w", err)
 	}
 	if adopted > 0 {
-		if err := c.audit(ctx, "system", "audit_chain_started", "", "", fmt.Sprintf("from now on every entry in this log is signed; the %d older entries are vouched for only from this moment", adopted)); err != nil {
+		if err := c.audit(ctx, "system", store.KindChainStarted, "", "", fmt.Sprintf("from now on every entry in this log is signed; the %d older entries are vouched for only from this moment", adopted)); err != nil {
 			return nil, err
 		}
 	}
@@ -256,14 +259,16 @@ func (c *Controller) RetireDevice(ctx context.Context, actorID, deviceID, reason
 	if dev.RetiredAt != nil {
 		return nil, ErrDeviceRetired
 	}
-	grants, err := c.st.ListGrants(ctx)
-	if err != nil {
-		return nil, err
-	}
 	now := c.Now()
 	var revoked []string
 	err = c.st.InTx(ctx, func(tx *store.Tx) error {
 		if err := tx.RetireDevice(ctx, dev.ID, actor.ID, reason, now); err != nil {
+			return err
+		}
+		// Read here and not before: a grant given in between would stay open.
+		// One that is written later is refused by insertGrantWithAudit.
+		grants, err := tx.GrantsOnDevice(ctx, dev.ID)
+		if err != nil {
 			return err
 		}
 		if err := tx.AppendAudit(ctx, store.AuditEvent{RecordedAt: now, Source: "controller", Actor: actor.Email, Kind: "device_retired",
@@ -271,7 +276,7 @@ func (c *Controller) RetireDevice(ctx context.Context, actorID, deviceID, reason
 			return err
 		}
 		for _, g := range grants {
-			if g.DeviceID != dev.ID || g.Revocation != nil || !now.Before(g.ExpiresAt) {
+			if g.Revocation != nil || !now.Before(g.ExpiresAt) {
 				continue
 			}
 			if err := tx.InsertRevocation(ctx, store.Revocation{GrantID: g.ID, RevokedBy: actor.ID, Reason: "device retired: " + reason, RevokedAt: now}); err != nil {
@@ -349,6 +354,7 @@ type IssueRequest struct {
 	ServiceID string // the only service it reaches
 	Duration  time.Duration
 	Reason    string
+	request   string // the access request this approves, if any
 }
 
 // MaxReasonLen bounds every free-text reason or note: they go into the audit
@@ -359,8 +365,16 @@ func checkReason(reason string) error {
 	if reason == "" {
 		return ErrNoReason
 	}
-	if len(reason) > MaxReasonLen {
+	return checkNote(reason)
+}
+
+// checkNote is checkReason for a text that may be empty.
+func checkNote(s string) error {
+	if len(s) > MaxReasonLen {
 		return ErrReasonTooLong
+	}
+	if !utf8.ValidString(s) || strings.ContainsFunc(s, store.Unprintable) {
+		return fmt.Errorf("%w: a reason is one line of ordinary text", ErrBadInput)
 	}
 	return nil
 }
@@ -394,7 +408,20 @@ func (c *Controller) IssueGrant(ctx context.Context, r IssueRequest) (store.Gran
 	return g, err
 }
 
+// insertGrantWithAudit checks again what may have changed since prepareGrant
+// read it: the device may just have been retired as stolen.
 func insertGrantWithAudit(ctx context.Context, tx *store.Tx, g store.Grant, ev store.AuditEvent) error {
+	deviceOK, serviceOK, adminOK, err := tx.MayGrant(ctx, g.DeviceID, g.ServiceID, g.GrantedBy)
+	switch {
+	case err != nil:
+		return err
+	case !deviceOK:
+		return ErrDeviceRetired
+	case !serviceOK:
+		return ErrServiceRemoved
+	case !adminOK:
+		return ErrNotAdmin
+	}
 	if err := tx.InsertGrant(ctx, g); err != nil {
 		return err
 	}
@@ -418,7 +445,7 @@ func (c *Controller) prepareGrant(ctx context.Context, r IssueRequest) (store.Gr
 	if err != nil {
 		return store.Grant{}, none, err
 	}
-	if user.ID == actor.ID {
+	if samePerson(user, actor) {
 		// Recorded so a refused self-grant attempt is visible in the audit log.
 		_ = c.st.InTx(ctx, func(tx *store.Tx) error {
 			return tx.AppendAudit(ctx, store.AuditEvent{RecordedAt: c.Now(), Source: "controller", Actor: actor.Email, Kind: "grant_refused",
@@ -440,6 +467,9 @@ func (c *Controller) prepareGrant(ctx context.Context, r IssueRequest) (store.Gr
 	if err != nil {
 		return store.Grant{}, none, err
 	}
+	if svc.RemovedAt != nil {
+		return store.Grant{}, none, ErrServiceRemoved
+	}
 	if _, err := c.st.AgentForService(ctx, svc.ID); err != nil {
 		return store.Grant{}, none, ErrNoAgent
 	}
@@ -448,6 +478,9 @@ func (c *Controller) prepareGrant(ctx context.Context, r IssueRequest) (store.Gr
 	}
 	if err := checkReason(r.Reason); err != nil {
 		return store.Grant{}, none, err
+	}
+	if r.request != "" {
+		r.Reason += " (approved request " + r.request + ")"
 	}
 	now := c.Now()
 	g := store.Grant{ID: store.NewID("grt"), UserID: user.ID, DeviceID: dev.ID, ServiceID: svc.ID, GrantedBy: actor.ID,
@@ -462,6 +495,10 @@ func (c *Controller) prepareGrant(ctx context.Context, r IssueRequest) (store.Gr
 			actor.Name, user.Name, dev.Name, svc.Name, svc.Address, r.Duration, g.ExpiresAt.Format(time.RFC3339), r.Reason)}
 	return g, ev, nil
 }
+
+// samePerson: databases from before e-mail addresses were compared in any letter
+// case may hold one person twice.
+func samePerson(a, b store.User) bool { return a.ID == b.ID || strings.EqualFold(a.Email, b.Email) }
 
 func (c *Controller) spec(g store.Grant, dev store.Device, svc store.Service) policy.GrantSpec {
 	return policy.GrantSpec{GrantID: g.ID, DeviceID: dev.ID, DevicePubKey: dev.WGPublicKey, DeviceTunnelIP: dev.TunnelIP, ServiceID: svc.ID, ServiceAddr: svc.Address,
@@ -522,8 +559,17 @@ func (c *Controller) Sync(ctx context.Context, agentID, nonce string, reports []
 	if err != nil {
 		return policy.Snapshot{}, err
 	}
+	last, err := c.st.LastReportSeq(ctx, agentID)
+	if err != nil {
+		return policy.Snapshot{}, err
+	}
 	for _, r := range reports {
-		if err := c.ingest(ctx, agent, r); err != nil {
+		// Numbers only go up, and the table is append-only: whoever has a
+		// gateway's token must not be able to use them all up.
+		if r.Seq < 1 || r.Seq > max(last, 0)+maxSeqGap || r.Seq > math.MaxInt64-maxSeqGap {
+			return policy.Snapshot{}, fmt.Errorf("%w: impossible report number %d", ErrBadInput, r.Seq)
+		}
+		if err := c.ingest(ctx, agent, c.tidy(r)); err != nil {
 			return policy.Snapshot{}, fmt.Errorf("ingest report %d: %w", r.Seq, err)
 		}
 	}
@@ -619,7 +665,9 @@ func (c *Controller) Sync(ctx context.Context, agentID, nonce string, reports []
 		if err != nil {
 			return snap, err
 		}
-		snap.FrontedServices = append(snap.FrontedServices, svc.Address)
+		if svc.RemovedAt == nil {
+			snap.FrontedServices = append(snap.FrontedServices, svc.Address)
+		}
 	}
 	if snap.RestoreID, err = c.restoreID(ctx); err != nil {
 		return snap, err
@@ -632,6 +680,27 @@ func (c *Controller) Sync(ctx context.Context, agentID, nonce string, reports []
 		return snap, err
 	}
 	return snap, nil
+}
+
+// maxSeqGap is far more than a gateway reports in its lifetime.
+const maxSeqGap = 1 << 32
+
+// tidy bounds what one report can put into the log for good. An agent never
+// sends longer texts, and no clock says such times.
+func (c *Controller) tidy(r policy.Report) policy.Report {
+	r.Detail, r.GrantID, r.DeviceKey, r.ServiceID, r.Kind = clip(r.Detail, 4096), clip(r.GrantID, 128), clip(r.DeviceKey, 128), clip(r.ServiceID, 128), policy.ReportKind(clip(string(r.Kind), 64))
+	if y := r.AgentTime.UTC().Year(); y < 1 || y > 9999 {
+		r.AgentTime = c.Now()
+		r.Detail = strings.TrimSpace(r.Detail + " [the gateway sent an impossible time; this is the server's]")
+	}
+	return r
+}
+
+func clip(s string, n int) string {
+	if len(s) > n {
+		return strings.ToValidUTF8(s[:n], "") + "…"
+	}
+	return s
 }
 
 func (c *Controller) revocationAcked(ctx context.Context, grantID string) (bool, error) {

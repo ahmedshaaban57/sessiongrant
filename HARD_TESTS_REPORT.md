@@ -15,7 +15,7 @@ rather than from pacp's own state:
 - the SQLite file, read with plain SQL
 - wall-clock timing
 
-## Latest run: v0.5.0, 29 December 2026
+## Latest run: v0.6.0, 29 December 2026
 
 Same rules, same kind of machine (4 CPUs, no WireGuard kernel module except in the four-machine lab). Every area was run on the new code.
 
@@ -32,18 +32,20 @@ The two skips are the ones explained below.
 
 | Also run | Result |
 |---|---|
-| `make test` as root, and with `-race` | 152 tests pass, 0 data races |
+| `make test` as root, and with `-race` | 185 tests, 0 fail, 0 data races. The ones that need IPv6 skip on a host without it; they ran on a virtual machine that has it |
 | `make demo`, `make live`, `make live-wg`, `make live-oidc` | 31, 28, 63 and 16 pass, 0 fail |
-| Console in Chrome (`console_check.py`), and the same with the Windows program under Wine 9.0 | 64 of 64, twice |
+| Console in Chrome (`console_check.py`), and the same with the Windows program under Wine 9.0 | 72 of 72, twice |
 | Console single sign-on with Dex (`console_sso_check.py`) | 10 of 10 |
 | Log chain and encrypted backup judged by Python and `age` v1.4.0 (`tests/hard/files/check.py`) | 9 of 9 |
 | Break-out lab: four virtual machines with their own kernels (emulated CPU, kernel WireGuard) | 24 of 24, and 12 of 12 with power cuts |
-| Docker smoke test; systemd smoke test; a real gateway as a systemd service | 8 of 8; 13 of 13; 9 of 9 |
-| Real gateway in Docker on a virtual machine, kernel WireGuard; netem delay, loss, reordering and cuts; clock moved an hour each way (`run_network.py`, kept in the private development repository) | 41 of 41: 32 in one full run, the 9 clock checks in a second run after a mistake in the test was fixed |
-| Windows 11 (build 26300), Chrome 159, real clicks on separate data, simulated blocking | all 8 steps |
-| Fuzzing, 13 targets | about 2.4 million inputs, 0 crashes |
-| Planted bugs (`tests/hard/mutation/run.py`) | 370: 338 caught, 32 without any effect (`equivalent.txt` says why), 0 missed |
-| Data of the released v0.4.0-rc4 opened in this version | access, people and log unchanged; revoke confirmed |
+| The same machines with every kind of service, an attack from a broken-into service, removal, and a spare gateway (`run_services.py`, also in the private repository) | 48 of 48 |
+| UDP and IPv6 packets on a virtual machine's own kernel, with 11 disguised shapes (`run_kinds.py`, the same) | all pass |
+| Docker smoke test; systemd smoke test; a real gateway as a systemd service | 8 of 8; 13 of 13; 9 of 9 (the last on v0.5.0) |
+| Real gateway in Docker on a virtual machine, kernel WireGuard; netem delay, loss, reordering and cuts; clock moved an hour each way (`run_network.py`, kept in the private development repository) | 41 of 41 |
+| Windows 11 (build 26300), Chrome 159, real clicks on separate data, simulated blocking, on v0.5.0 | all 8 steps |
+| Fuzzing, 14 targets | about 2.3 million inputs, 0 crashes |
+| Planted bugs (`tests/hard/mutation/run.py`) | 435: 399 caught, 36 without any effect (`equivalent.txt` says why), 0 missed |
+| Data of the released v0.5.0 opened in this version, then the v0.5.0 gateway with the new server (`tests/hard/files/upgrade.py`) | 15 of 15 |
 | `govulncheck` | no known vulnerabilities |
 
 Revoke → traffic blocked: 0.83 to 0.98 s, with a sync every second.

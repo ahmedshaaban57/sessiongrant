@@ -119,7 +119,7 @@ func TestGatewayFileForThisComputerOnly(t *testing.T) {
 
 func TestAuditCSV(t *testing.T) {
 	r := newRig(t)
-	for _, reason := range []string{`=HYPERLINK("http://x","y")`, "+1", "-1", "@SUM(A1)", "صيانة, \"line\"\nnext"} {
+	for _, reason := range []string{`=HYPERLINK("http://x","y")`, "+1", "-1", "@SUM(A1)", "صيانة, \"line\""} {
 		body := issueBody()
 		body["reason"] = reason
 		if code, g := r.do(t, "POST", "/api/grants", r.admin, dana, body); code != 201 {
@@ -127,6 +127,7 @@ func TestAuditCSV(t *testing.T) {
 		}
 	}
 	r.e.Ctrl.RecordAuthEvent(context.Background(), "=cmd|' /C calc'!A0", "+x", "@evil")
+	r.e.Ctrl.RecordAuthEvent(context.Background(), "x", "x", "two\nlines")
 	get := func(tok, actor, query string) (*http.Response, []byte) {
 		req, _ := http.NewRequest("GET", r.srv.URL+"/api/audit.csv"+query, nil)
 		req.Header.Set("Authorization", "Bearer "+tok)
@@ -162,7 +163,7 @@ func TestAuditCSV(t *testing.T) {
 	}
 	arabic := false
 	for _, row := range rows {
-		arabic = arabic || strings.Contains(row[9], "صيانة, \"line\"\nnext")
+		arabic = arabic || strings.Contains(row[9], "صيانة, \"line\"")
 		for _, c := range row {
 			if c != "" && strings.ContainsRune("=+-@", rune(c[0])) {
 				t.Errorf("a spreadsheet would run %q", c)

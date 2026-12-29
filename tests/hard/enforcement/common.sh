@@ -100,7 +100,7 @@ wg_peers() {
   local d k a out=""
   for d in laptop phone tablet; do
     k=$(seedv "['device_pubkeys']['$d']")
-    a=$(wg show pacpwg0 allowed-ips 2>/dev/null | awk -v k="$k" '$1==k {print $2}')
+    a=$(wg show pacpwg0 allowed-ips 2>/dev/null | awk -v k="$k" '$1==k {$1=""; print substr($0,2)}')
     [[ -z "$a" ]] && { wg show pacpwg0 peers 2>/dev/null | grep -qx "$k" && a=none || a=absent; }
     [[ "$a" == "(none)" ]] && a=none
     out+="$d $a"$'\n'

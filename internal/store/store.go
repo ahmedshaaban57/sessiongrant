@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	_ "modernc.org/sqlite"
 )
@@ -254,7 +255,7 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate schema: %w", err)
 	}
-	if _, err := db.Exec(schemaAfterMigrate); err != nil {
+	if _, err := db.Exec(schemaAfterMigrate + removeSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
@@ -264,8 +265,9 @@ func Open(path string) (*Store, error) {
 // migrate adds columns introduced after a database was created.
 func migrate(db *sql.DB) error {
 	want := map[string][]string{
-		"devices": {"tunnel_ip TEXT", "retired_at TEXT", "retired_by TEXT REFERENCES users(id)", "retire_reason TEXT NOT NULL DEFAULT ''"},
-		"agents":  {"wg_public_key TEXT NOT NULL DEFAULT ''", "wg_endpoint TEXT NOT NULL DEFAULT ''"},
+		"devices":  {"tunnel_ip TEXT", "retired_at TEXT", "retired_by TEXT REFERENCES users(id)", "retire_reason TEXT NOT NULL DEFAULT ''"},
+		"agents":   {"wg_public_key TEXT NOT NULL DEFAULT ''", "wg_endpoint TEXT NOT NULL DEFAULT ''", "removed_at TEXT"},
+		"services": {"removed_at TEXT"},
 	}
 	for table, cols := range want {
 		have := map[string]bool{}
@@ -329,10 +331,13 @@ var ErrNotFound = errors.New("store: not found")
 
 func ts(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 
+// parseTS reads a stored time. One that cannot be read becomes year 1, which is
+// in the past for every deadline (fail closed). It must not stop the program: a
+// bad row in an append-only table would then break it for good.
 func parseTS(s string) time.Time {
 	t, err := time.Parse(time.RFC3339Nano, s)
 	if err != nil {
-		panic(fmt.Sprintf("store: bad timestamp %q: %v", s, err))
+		return time.Time{}
 	}
 	return t
 }
@@ -366,6 +371,17 @@ func putSetting(ctx context.Context, x execer, key string, v []byte) error {
 	_, err := x.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?)
 		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, v)
 	return err
+}
+
+// SettingKey returns the key that starts with prefix and holds v, or
+// ErrNotFound.
+func (s *Store) SettingKey(ctx context.Context, prefix string, v []byte) (string, error) {
+	var key string
+	err := s.db.QueryRowContext(ctx, `SELECT key FROM settings WHERE substr(key,1,?)=? AND value=?`, len(prefix), prefix, v).Scan(&key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return key, err
 }
 
 // DeleteSetting removes a setting; a missing one is not an error.
@@ -416,6 +432,7 @@ type Service struct {
 	// they expire).
 	MaxOffline time.Duration
 	CreatedAt  time.Time
+	RemovedAt  *time.Time `json:",omitempty"`
 }
 
 type Agent struct {
@@ -427,6 +444,7 @@ type Agent struct {
 	// gateway's WireGuard interface. An administrator sets them; both are empty
 	// until then.
 	WGPublicKey, WGEndpoint string
+	RemovedAt               *time.Time `json:",omitempty"`
 }
 
 func (s *Store) InsertUser(ctx context.Context, u User) error {
@@ -505,6 +523,14 @@ func (t *Tx) SetTunnelIP(ctx context.Context, deviceID, addr string) error {
 	return err
 }
 
+// MayGrant reports, inside the transaction that writes a grant, whether the
+// device and the service are still in use and the administrator still is one.
+func (t *Tx) MayGrant(ctx context.Context, deviceID, serviceID, adminID string) (deviceOK, serviceOK, adminOK bool, err error) {
+	err = t.tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM devices WHERE id=? AND retired_at IS NULL), EXISTS(SELECT 1 FROM services WHERE id=? AND removed_at IS NULL), EXISTS(SELECT 1 FROM users WHERE id=? AND role='admin')`,
+		deviceID, serviceID, adminID).Scan(&deviceOK, &serviceOK, &adminOK)
+	return deviceOK, serviceOK, adminOK, err
+}
+
 // RetireDevice marks a device retired. Its row and address stay.
 func (t *Tx) RetireDevice(ctx context.Context, deviceID, by, reason string, at time.Time) error {
 	res, err := t.tx.ExecContext(ctx, `UPDATE devices SET retired_at=?, retired_by=?, retire_reason=? WHERE id=? AND retired_at IS NULL`,
@@ -578,12 +604,13 @@ func (t *Tx) SetServiceMaxOffline(ctx context.Context, id string, d time.Duratio
 func (s *Store) GetService(ctx context.Context, id string) (Service, error) {
 	var sv Service
 	var c string
-	err := s.db.QueryRowContext(ctx, `SELECT id,name,address,max_offline_ns,created_at FROM services WHERE id=?`, id).
-		Scan(&sv.ID, &sv.Name, &sv.Address, (*durScan)(&sv.MaxOffline), &c)
+	var removed sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT id,name,address,max_offline_ns,created_at,removed_at FROM services WHERE id=?`, id).
+		Scan(&sv.ID, &sv.Name, &sv.Address, (*durScan)(&sv.MaxOffline), &c, &removed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return sv, fmt.Errorf("service %s: %w", id, ErrNotFound)
 	}
-	sv.CreatedAt = parseTS(c)
+	sv.CreatedAt, sv.RemovedAt = parseTS(c), nullTS(removed)
 	return sv, err
 }
 
@@ -616,9 +643,9 @@ func (t *Tx) InsertAgent(ctx context.Context, a Agent) error {
 func (s *Store) GetAgent(ctx context.Context, id string) (Agent, error) {
 	var a Agent
 	var c string
-	var seen sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT id,name,backend,last_seen_at,created_at,wg_public_key,wg_endpoint FROM agents WHERE id=?`, id).
-		Scan(&a.ID, &a.Name, &a.Backend, &seen, &c, &a.WGPublicKey, &a.WGEndpoint)
+	var seen, removed sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT id,name,backend,last_seen_at,created_at,wg_public_key,wg_endpoint,removed_at FROM agents WHERE id=?`, id).
+		Scan(&a.ID, &a.Name, &a.Backend, &seen, &c, &a.WGPublicKey, &a.WGEndpoint, &removed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, fmt.Errorf("agent %s: %w", id, ErrNotFound)
 	}
@@ -626,7 +653,7 @@ func (s *Store) GetAgent(ctx context.Context, id string) (Agent, error) {
 		return a, err
 	}
 	a.CreatedAt = parseTS(c)
-	a.LastSeenAt = nullTS(seen)
+	a.LastSeenAt, a.RemovedAt = nullTS(seen), nullTS(removed)
 	rows, err := s.db.QueryContext(ctx, `SELECT service_id FROM agent_services WHERE agent_id=? ORDER BY service_id`, id)
 	if err != nil {
 		return a, err
@@ -671,11 +698,13 @@ func (s *Store) TouchAgent(ctx context.Context, id string, at time.Time) error {
 	return err
 }
 
-// UserByEmail looks up a user by email.
+// UserByEmail looks up a user by email, in any letter case: Mona@example.com and
+// mona@example.com are one person. Identity providers and people write them
+// differently. Should an older database hold both, the exact one wins.
 func (s *Store) UserByEmail(ctx context.Context, email string) (User, error) {
 	var u User
 	var c string
-	err := s.db.QueryRowContext(ctx, `SELECT id,email,name,role,created_at FROM users WHERE email=?`, email).
+	err := s.db.QueryRowContext(ctx, `SELECT id,email,name,role,created_at FROM users WHERE lower(email)=lower(?) ORDER BY email=? DESC, created_at LIMIT 1`, email, email).
 		Scan(&u.ID, &u.Email, &u.Name, &u.Role, &c)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, fmt.Errorf("user %s: %w", email, ErrNotFound)
@@ -714,7 +743,7 @@ func (s *Store) Directory(ctx context.Context) (users []User, devices []Device, 
 		devices = append(devices, d)
 	}
 	rows.Close()
-	rows, err = s.db.QueryContext(ctx, `SELECT id,name,address,max_offline_ns,created_at FROM services ORDER BY created_at,id`)
+	rows, err = s.db.QueryContext(ctx, `SELECT id,name,address,max_offline_ns,created_at FROM services WHERE removed_at IS NULL ORDER BY created_at,id`)
 	if err != nil {
 		return
 	}
@@ -729,7 +758,7 @@ func (s *Store) Directory(ctx context.Context) (users []User, devices []Device, 
 		services = append(services, sv)
 	}
 	rows.Close()
-	rows, err = s.db.QueryContext(ctx, `SELECT id FROM agents ORDER BY created_at,id`)
+	rows, err = s.db.QueryContext(ctx, `SELECT id FROM agents WHERE removed_at IS NULL ORDER BY created_at,id`)
 	if err != nil {
 		return
 	}
@@ -871,10 +900,23 @@ func inList(ids []string) (string, []any) {
 	return `(?` + strings.Repeat(",?", len(ids)-1) + `)`, args
 }
 
+// GrantsOnDevice returns every grant of a device.
+func (t *Tx) GrantsOnDevice(ctx context.Context, deviceID string) ([]Grant, error) {
+	return queryGrants(ctx, t.tx, ` WHERE g.device_id=?`, deviceID)
+}
+
+func (s *Store) queryGrants(ctx context.Context, where string, args ...any) ([]Grant, error) {
+	return queryGrants(ctx, s.db, where, args...)
+}
+
+type queryer interface {
+	QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error)
+}
+
 // queryGrants returns grants in the order they were given (the row order:
 // grants are never deleted).
-func (s *Store) queryGrants(ctx context.Context, where string, args ...any) ([]Grant, error) {
-	rows, err := s.db.QueryContext(ctx, grantSelect+where+` ORDER BY g.rowid`, args...)
+func queryGrants(ctx context.Context, x queryer, where string, args ...any) ([]Grant, error) {
+	rows, err := x.QueryContext(ctx, grantSelect+where+` ORDER BY g.rowid`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -909,6 +951,14 @@ func (t *Tx) InsertRequest(ctx context.Context, r AccessRequest) error {
 	return err
 }
 
+// WaitingRequests counts a person's requests made after since that nobody has
+// decided.
+func (t *Tx) WaitingRequests(ctx context.Context, requesterID string, since time.Time) (n int, err error) {
+	err = t.tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM access_requests WHERE requester_id=? AND status='pending' AND julianday(created_at)>julianday(?)`,
+		requesterID, ts(since)).Scan(&n)
+	return n, err
+}
+
 // DecideRequest moves a pending request to approved/denied. It fails if the
 // request is no longer pending (so two admins cannot both decide it).
 func (t *Tx) DecideRequest(ctx context.Context, id, status, by, reason, grantID string, at time.Time) error {
@@ -922,6 +972,9 @@ func (t *Tx) DecideRequest(ctx context.Context, id, status, by, reason, grantID 
 	}
 	return nil
 }
+
+// ErrStillInUse is returned when removing a gateway that still has services.
+var ErrStillInUse = errors.New("store: still in use")
 
 // ErrNotPending is returned when deciding a request that was already decided.
 var ErrNotPending = errors.New("store: access request is not pending")
@@ -1232,6 +1285,11 @@ func (s *Store) ListAudit(ctx context.Context, f AuditFilter) ([]AuditEvent, err
 	}
 	return out, rows.Err()
 }
+
+// Unprintable reports characters that people do not type but that can rewrite
+// what a terminal or a page shows: control characters, and the ones that force
+// the direction of the text after them.
+func Unprintable(r rune) bool { return unicode.IsControl(r) || r == '\u202d' || r == '\u202e' }
 
 func nullStr(s string) any {
 	if s == "" {
