@@ -45,7 +45,8 @@ once.
 
 ## Back up and restore
 
-Run `pacp backup -dir my-data -out my-backup.zip` at any time, and keep the file on another computer. To go back to it,
+Run `pacp backup -dir my-data -out my-backup.zip` at any time, and keep the file on another computer. It holds every key, so add
+`-passphrase-file FILE` to encrypt it if others can reach that place. To go back to it,
 stop the program, run `pacp restore -from my-backup.zip -dir my-data-2`, then `pacp up -dir my-data-2`. After a restore
 nobody has access until you give it again; [BACKUP.md](BACKUP.md) explains why.
 
@@ -68,6 +69,13 @@ sudo ./scripts/live-wg-demo.sh   # prints PASS/FAIL per check; uses bin/pacp whe
 WSL2 needs hardware virtualization enabled in the BIOS/UEFI ("Intel VT-x" / "AMD-V" / "SVM"). If `wsl` says
 *"Please enable the Virtual Machine Platform Windows feature and ensure virtualization is enabled in the BIOS"*,
 WSL cannot start and only the Windows (simulated) path works until that is turned on.
+
+## A gateway on another machine
+
+In the console, **Setup → Add a gateway** gives a file for that machine. Copy it there and run `pacp agent -gateway FILE`, or install it as
+a service: [packaging/systemd](../packaging/systemd/README.md). Start the server so that the gateway can reach
+it (`pacp up -addr 0.0.0.0:8443`), and open the console at that machine's real address when you add the gateway: the file takes the address
+from there.
 
 ## What runs where
 

@@ -3,15 +3,18 @@
 package enforce
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -50,6 +53,10 @@ type WireGuardConfig struct {
 	// may be unreachable at start). The controller stays the authority: the
 	// first sync replaces whatever was loaded. Empty disables persistence.
 	StateFile string
+	// Services is the fronted-services list to start with when neither the
+	// kernel nor StateFile has one (a gateway that never reached its
+	// controller). Like StateFile, the first sync replaces it.
+	Services []string
 }
 
 // Device identity on the data plane: each Rule carries the device's
@@ -98,12 +105,19 @@ type WireGuard struct {
 	// while no agent was running.
 	atStart map[[12]byte]time.Duration
 	parked  map[wgtypes.Key]time.Time // parked peer -> when Sweep removes it
+	// installed is the kernel's handles of this backend's rules, by chain,
+	// as last written. Verify compares them with what is there now.
+	installed map[string][]uint64
 }
 
 type wgRule struct {
 	Rule
 	key     [12]byte
 	expires time.Time // zero = no data-plane expiry
+	// leaving: the rule was taken away but the kernel refused part of that.
+	// It is kept so the next Remove, Park or Sweep tries again; park says
+	// which of the two was asked.
+	leaving, park bool
 }
 
 // NewWireGuard checks the interface exists and installs a fresh nftables
@@ -196,11 +210,16 @@ func (w *WireGuard) sweep() error {
 			errs = append(errs, w.removePeer(k))
 		}
 	}
+	for id, r := range w.rules {
+		if r.leaving {
+			errs = append(errs, w.finish(id))
+		}
+	}
 	return errors.Join(errs...)
 }
 
-// Sweep removes parked peers whose linger has passed. The agent calls it on
-// every tick.
+// Sweep removes parked peers whose linger has passed and finishes removals
+// that failed. The agent calls it on every tick.
 func (w *WireGuard) Sweep() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -234,7 +253,7 @@ func (w *WireGuard) install() error {
 	// the same transaction that replaces the table, because this agent learns
 	// its own list from the controller and that may be unreachable now.
 	w.frontedCur = map[[8]byte]bool{}
-	var fronted []nftables.SetElement
+	exists := false
 	for _, t := range tables {
 		if t.Name == w.cfg.Table {
 			if old, err := w.nft.GetSetByName(t, "fronted"); err == nil {
@@ -247,7 +266,6 @@ func (w *WireGuard) install() error {
 					if len(e.Key) == len(k) {
 						copy(k[:], e.Key)
 						w.frontedCur[k] = true
-						fronted = append(fronted, nftables.SetElement{Key: e.Key})
 					}
 				}
 			}
@@ -262,7 +280,7 @@ func (w *WireGuard) install() error {
 					}
 				}
 			}
-			w.nft.DelTable(t)
+			exists = true
 		}
 	}
 	// A full reboot loses the kernel table, so nothing was carried over
@@ -272,9 +290,52 @@ func (w *WireGuard) install() error {
 	// first sync reconciles it.
 	if len(w.frontedCur) == 0 && w.cfg.StateFile != "" {
 		for _, k := range loadFronted(w.cfg.StateFile) {
-			kk := k
-			w.frontedCur[kk] = true
-			fronted = append(fronted, nftables.SetElement{Key: kk[:]})
+			w.frontedCur[k] = true
+		}
+	}
+	if len(w.frontedCur) == 0 {
+		for _, a := range w.cfg.Services {
+			k, err := frontedKey(a)
+			if err != nil {
+				return fmt.Errorf("wireguard: %w", err)
+			}
+			w.frontedCur[k] = true
+		}
+	}
+	return w.write(exists)
+}
+
+// maxElements per netlink message: one message holds at most 64 KiB.
+const maxElements = 500
+
+func (w *WireGuard) addElements(set *nftables.Set, els []nftables.SetElement) error {
+	for c := range slices.Chunk(els, maxElements) {
+		if err := w.nft.SetAddElements(set, c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// write puts the whole table in place in one transaction, from frontedCur and
+// rules, replacing the table of that name if replace is set. Caller holds w.mu
+// (or is the constructor).
+func (w *WireGuard) write(replace bool) error {
+	if replace {
+		w.nft.DelTable(&nftables.Table{Family: nftables.TableFamilyINet, Name: w.cfg.Table})
+	}
+	var fronted, grants []nftables.SetElement
+	for k := range w.frontedCur {
+		fronted = append(fronted, nftables.SetElement{Key: bytes.Clone(k[:])})
+	}
+	done := map[[12]byte]bool{}
+	for _, r := range w.rules {
+		if done[r.key] {
+			continue
+		}
+		done[r.key] = true
+		if need, ttl := w.needs(r.key); need {
+			grants = append(grants, nftables.SetElement{Key: bytes.Clone(r.key[:]), Timeout: ttl})
 		}
 	}
 	w.table = w.nft.AddTable(&nftables.Table{Family: nftables.TableFamilyINet, Name: w.cfg.Table})
@@ -283,10 +344,16 @@ func (w *WireGuard) install() error {
 	if err := w.nft.AddSet(w.set, nil); err != nil {
 		return fmt.Errorf("wireguard: add set: %w", err)
 	}
+	if err := w.addElements(w.set, grants); err != nil {
+		return fmt.Errorf("wireguard: fill set: %w", err)
+	}
 	w.fronted = &nftables.Set{Table: w.table, Name: "fronted", Concatenation: true,
 		KeyType: nftables.MustConcatSetType(nftables.TypeIPAddr, nftables.TypeInetService)}
-	if err := w.nft.AddSet(w.fronted, fronted); err != nil {
+	if err := w.nft.AddSet(w.fronted, nil); err != nil {
 		return fmt.Errorf("wireguard: add fronted set: %w", err)
+	}
+	if err := w.addElements(w.fronted, fronted); err != nil {
+		return fmt.Errorf("wireguard: fill fronted set: %w", err)
 	}
 	accept := nftables.ChainPolicyAccept
 	for _, hook := range []struct {
@@ -295,24 +362,30 @@ func (w *WireGuard) install() error {
 	}{{"input", nftables.ChainHookInput}, {"forward", nftables.ChainHookForward}} {
 		ch := w.nft.AddChain(&nftables.Chain{Name: hook.name, Table: w.table, Type: nftables.ChainTypeFilter,
 			Hooknum: hook.hook, Priority: nftables.ChainPriorityFilter, Policy: &accept})
-		if hook.name == "forward" {
-			// iifname != wg . ip daddr . tcp dport @fronted drop
-			// A fronted service may be reached only through the tunnel; any
-			// other path to it (another host behind the gateway, the gateway
-			// routing plain traffic) is dropped before the grant rules run.
-			w.nft.AddRule(&nftables.Rule{Table: w.table, Chain: ch, Exprs: []expr.Any{
-				&expr.Meta{Key: expr.MetaKeyIIFNAME, Register: 1},
-				&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: ifname(w.cfg.Interface)},
-				&expr.Meta{Key: expr.MetaKeyNFPROTO, Register: 1},
-				&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{unix.NFPROTO_IPV4}},
-				&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
-				&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{unix.IPPROTO_TCP}},
-				&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: 16, Len: 4},
-				&expr.Payload{DestRegister: 9, Base: expr.PayloadBaseTransportHeader, Offset: 2, Len: 2},
-				&expr.Lookup{SourceRegister: 1, SetName: w.fronted.Name, SetID: w.fronted.ID},
-				&expr.Verdict{Kind: expr.VerdictDrop},
-			}})
+		// iifname != wg . ip daddr . tcp dport @fronted drop
+		// A fronted service may be reached only through the tunnel; any other
+		// path to it is dropped before the grant rules run. Forward: another
+		// host behind the gateway, or the gateway routing plain traffic.
+		// Input: a service on the gateway machine itself, reached from its
+		// ordinary network. Loopback stays open: the machine may use its own
+		// services.
+		guard := []expr.Any{
+			&expr.Meta{Key: expr.MetaKeyIIFNAME, Register: 1},
+			&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: ifname(w.cfg.Interface)},
 		}
+		if hook.name == "input" {
+			guard = append(guard, &expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: ifname("lo")})
+		}
+		w.nft.AddRule(&nftables.Rule{Table: w.table, Chain: ch, Exprs: append(guard,
+			&expr.Meta{Key: expr.MetaKeyNFPROTO, Register: 1},
+			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{unix.NFPROTO_IPV4}},
+			&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
+			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{unix.IPPROTO_TCP}},
+			&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: 16, Len: 4},
+			&expr.Payload{DestRegister: 9, Base: expr.PayloadBaseTransportHeader, Offset: 2, Len: 2},
+			&expr.Lookup{SourceRegister: 1, SetName: w.fronted.Name, SetID: w.fronted.ID},
+			&expr.Verdict{Kind: expr.VerdictDrop},
+		)})
 		iif := []expr.Any{
 			&expr.Meta{Key: expr.MetaKeyIIFNAME, Register: 1},
 			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: ifname(w.cfg.Interface)},
@@ -336,7 +409,152 @@ func (w *WireGuard) install() error {
 	if err := w.nft.Flush(); err != nil {
 		return fmt.Errorf("wireguard: install nftables table %s: %w", w.cfg.Table, err)
 	}
+	var err error
+	if w.installed, err = w.handles(); err != nil {
+		return fmt.Errorf("wireguard: read back table %s: %w", w.cfg.Table, err)
+	}
 	return nil
+}
+
+// handles reads the kernel's handles of the rules in this backend's chains.
+// The kernel gives every rule a new one, so a table that was deleted, flushed,
+// edited or put back by something else reads differently. An absent table
+// reads as empty.
+func (w *WireGuard) handles() (map[string][]uint64, error) {
+	chains, err := w.nft.ListChainsOfTableFamily(nftables.TableFamilyINet)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]uint64{}
+	for _, c := range chains {
+		if c.Table.Name != w.cfg.Table || c.Hooknum == nil {
+			continue
+		}
+		rules, err := w.nft.GetRules(c.Table, c)
+		if err != nil {
+			return nil, err
+		}
+		out[c.Name] = []uint64{}
+		for _, r := range rules {
+			out[c.Name] = append(out[c.Name], r.Handle)
+		}
+	}
+	return out, nil
+}
+
+// Verify checks that the kernel still holds this backend's table and the peers
+// of its rules, and puts back what is missing. Other software on the gateway
+// can take the table away without meaning to: "nft flush ruleset", which is
+// what restarting nftables.service does on many systems, deletes every table,
+// and with it all the filtering of tunnel traffic. repaired says what was
+// wrong, "" if nothing was.
+func (w *WireGuard) Verify() (repaired string, err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	now, err := w.handles()
+	if err != nil {
+		return "", fmt.Errorf("read firewall rules: %w", err)
+	}
+	if !maps.EqualFunc(now, w.installed, slices.Equal) {
+		tables, err := w.nft.ListTablesOfFamily(nftables.TableFamilyINet)
+		if err != nil {
+			return "", fmt.Errorf("read firewall tables: %w", err)
+		}
+		exists := slices.ContainsFunc(tables, func(t *nftables.Table) bool { return t.Name == w.cfg.Table })
+		if err := w.write(exists); err != nil {
+			return "", err
+		}
+		repaired = "firewall table " + w.cfg.Table + " was removed by other software on the gateway"
+		if exists {
+			repaired = "firewall rules in table " + w.cfg.Table + " were changed by other software on the gateway"
+		}
+	}
+	peers, err := w.restorePeers()
+	if err != nil {
+		return repaired, err
+	}
+	if peers > 0 {
+		if repaired != "" {
+			repaired += "; "
+		}
+		repaired += fmt.Sprintf("%d device(s) were missing from the WireGuard interface", peers)
+	}
+	return repaired, nil
+}
+
+// restorePeers adds the peers that installed rules need and the interface no
+// longer has (it was taken down and up again). Caller holds w.mu.
+func (w *WireGuard) restorePeers() (int, error) {
+	if len(w.rules) == 0 {
+		return 0, nil
+	}
+	dev, err := w.wg.Device(w.cfg.Interface)
+	if err != nil {
+		return 0, fmt.Errorf("read wireguard device: %w", err)
+	}
+	have := map[wgtypes.Key]bool{}
+	for _, p := range dev.Peers {
+		have[p.PublicKey] = true
+	}
+	n := 0
+	for _, r := range w.rules {
+		if r.leaving || have[r.DeviceKey] {
+			continue
+		}
+		if err := w.setPeer(r.DeviceKey, r.TunnelIP); err != nil {
+			return n, err
+		}
+		have[r.DeviceKey] = true
+		n++
+	}
+	return n, nil
+}
+
+// setPeer makes the device a peer that may use exactly its tunnel address.
+func (w *WireGuard) setPeer(k wgtypes.Key, ip netip.Addr) error {
+	return w.wg.ConfigureDevice(w.cfg.Interface, wgtypes.Config{Peers: []wgtypes.PeerConfig{{
+		PublicKey: k, ReplaceAllowedIPs: true,
+		AllowedIPs: []net.IPNet{{IP: ip.AsSlice(), Mask: net.CIDRMask(32, 32)}},
+	}}})
+}
+
+// InstallGuard puts the firewall table in place before the agent runs, from
+// the saved list of services (StateFile, else Services), so a gateway that
+// boots does not route plain traffic to them in between. The interface does
+// not have to exist yet. A table that is already there is left alone: it
+// belongs to a running or earlier agent. It returns how many services the
+// table guards.
+func InstallGuard(cfg WireGuardConfig) (services int, installed bool, err error) {
+	if cfg.Table == "" {
+		cfg.Table = "pacp"
+	}
+	if cfg.Interface == "" || len(cfg.Interface) >= unix.IFNAMSIZ {
+		return 0, false, fmt.Errorf("wireguard: bad interface name %q", cfg.Interface)
+	}
+	if b, err := os.ReadFile(cfg.StateFile); err == nil {
+		var l []string
+		if err := json.Unmarshal(b, &l); err != nil {
+			return 0, false, fmt.Errorf("saved list %s is damaged: %w", cfg.StateFile, err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return 0, false, err
+	}
+	nft, err := nftables.New()
+	if err != nil {
+		return 0, false, fmt.Errorf("wireguard: nftables: %w", err)
+	}
+	tables, err := nft.ListTablesOfFamily(nftables.TableFamilyINet)
+	if err != nil {
+		return 0, false, fmt.Errorf("wireguard: list tables: %w", err)
+	}
+	if slices.ContainsFunc(tables, func(t *nftables.Table) bool { return t.Name == cfg.Table }) {
+		return 0, false, nil
+	}
+	w := &WireGuard{cfg: cfg, nft: nft}
+	if err := w.install(); err != nil {
+		return 0, false, err
+	}
+	return len(w.frontedCur), true, nil
 }
 
 func (w *WireGuard) Name() string    { return "wireguard:" + w.cfg.Interface }
@@ -452,13 +670,13 @@ func (w *WireGuard) GuardServices(addrs []string) error {
 		// or an earlier save may have failed.
 		return w.saveState(addrs)
 	}
-	if len(del) > 0 {
-		w.nft.SetDeleteElements(w.fronted, del)
-	}
-	if len(add) > 0 {
-		if err := w.nft.SetAddElements(w.fronted, add); err != nil {
-			return fmt.Errorf("wireguard guard: add elements: %w", err)
+	for c := range slices.Chunk(del, maxElements) {
+		if err := w.nft.SetDeleteElements(w.fronted, c); err != nil {
+			return fmt.Errorf("wireguard guard: delete elements: %w", err)
 		}
+	}
+	if err := w.addElements(w.fronted, add); err != nil {
+		return fmt.Errorf("wireguard guard: add elements: %w", err)
 	}
 	if err := w.nft.Flush(); err != nil {
 		return fmt.Errorf("wireguard guard: flush: %w", err)
@@ -536,10 +754,7 @@ func (w *WireGuard) Apply(_ context.Context, r Rule) error {
 			return fmt.Errorf("wireguard apply %s: tunnel address %s already belongs to another device's installed grant %s", r.GrantID, src, id)
 		}
 	}
-	if err := w.wg.ConfigureDevice(w.cfg.Interface, wgtypes.Config{Peers: []wgtypes.PeerConfig{{
-		PublicKey: r.DeviceKey, ReplaceAllowedIPs: true,
-		AllowedIPs: []net.IPNet{{IP: src.AsSlice(), Mask: net.CIDRMask(32, 32)}},
-	}}}); err != nil {
+	if err := w.setPeer(r.DeviceKey, src); err != nil {
 		return fmt.Errorf("wireguard apply %s: configure peer: %w", r.GrantID, err)
 	}
 	w.peers[r.DeviceKey] = true
@@ -552,15 +767,12 @@ func (w *WireGuard) Apply(_ context.Context, r Rule) error {
 	return w.syncElement(key)
 }
 
-// syncElement makes the kernel element for key match the rules that need
-// it: present with the longest remaining TTL among them, or absent.
-// Caller holds w.mu.
-func (w *WireGuard) syncElement(key [12]byte) error {
-	var need bool
-	var ttl time.Duration // 0 = no timeout
+// needs reports whether a rule still needs the kernel element key, and the
+// longest remaining TTL among those rules (0 = no timeout). Caller holds w.mu.
+func (w *WireGuard) needs(key [12]byte) (need bool, ttl time.Duration) {
 	forever := false
 	for _, r := range w.rules {
-		if r.key != key {
+		if r.key != key || r.leaving {
 			continue
 		}
 		if r.expires.IsZero() {
@@ -577,11 +789,30 @@ func (w *WireGuard) syncElement(key [12]byte) error {
 	if forever {
 		ttl = 0
 	}
+	return need, ttl
+}
+
+// syncElement makes the kernel element for key match the rules that need it:
+// present with the longest remaining TTL among them, or absent. An error means
+// that the kernel does not hold what it should. Caller holds w.mu.
+func (w *WireGuard) syncElement(key [12]byte) error {
+	need, ttl := w.needs(key)
 	// Delete then re-add: the kernel keeps an element's original timeout
 	// when it is added again, so a changed TTL needs a fresh element.
-	el := []nftables.SetElement{{Key: key[:]}}
-	w.nft.SetDeleteElements(w.set, el)
-	_ = w.nft.Flush() // absent element is fine
+	if err := w.nft.SetDeleteElements(w.set, []nftables.SetElement{{Key: key[:]}}); err != nil {
+		return err
+	}
+	if err := w.nft.Flush(); err != nil {
+		// Normal when the element is not there. Anything else, a missing
+		// table included, must not pass for a removal.
+		els, rerr := w.nft.GetSetElements(w.set)
+		if rerr != nil {
+			return fmt.Errorf("delete nftables element: %w", errors.Join(err, rerr))
+		}
+		if slices.ContainsFunc(els, func(e nftables.SetElement) bool { return bytes.Equal(e.Key, key[:]) }) {
+			return fmt.Errorf("delete nftables element: %w", err)
+		}
+	}
 	if !need {
 		return nil
 	}
@@ -612,22 +843,30 @@ func (w *WireGuard) Park(_ context.Context, grantID string) error {
 func (w *WireGuard) take(grantID string, park bool) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	defer w.sweep()
 	r, ok := w.rules[grantID]
 	if !ok {
 		return nil
 	}
-	delete(w.rules, grantID)
+	r.leaving, r.park = true, park
+	w.rules[grantID] = r
+	return w.finish(grantID)
+}
+
+// finish takes a leaving rule out of the kernel and forgets it once that
+// worked. Caller holds w.mu.
+func (w *WireGuard) finish(grantID string) error {
+	r := w.rules[grantID]
 	if err := w.syncElement(r.key); err != nil {
 		return fmt.Errorf("wireguard remove %s: %w", grantID, err)
 	}
 	for _, other := range w.rules {
-		if other.DeviceKey == r.DeviceKey {
+		if other.DeviceKey == r.DeviceKey && !other.leaving {
+			delete(w.rules, grantID)
 			return nil
 		}
 	}
 	var err error
-	if park {
+	if r.park {
 		err = w.parkPeer(r.DeviceKey)
 	} else {
 		err = w.removePeer(r.DeviceKey)
@@ -635,6 +874,7 @@ func (w *WireGuard) take(grantID string, park bool) error {
 	if err != nil {
 		return fmt.Errorf("wireguard remove %s: %w", grantID, err)
 	}
+	delete(w.rules, grantID)
 	return nil
 }
 
@@ -803,5 +1043,6 @@ var (
 	_ Prober       = (*WireGuard)(nil)
 	_ Parker       = (*WireGuard)(nil)
 	_ Sweeper      = (*WireGuard)(nil)
+	_ Verifier     = (*WireGuard)(nil)
 	_ ServiceGuard = (*WireGuard)(nil)
 )

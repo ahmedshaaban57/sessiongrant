@@ -37,7 +37,7 @@ HIST=$(seedv "['service_ids']['plant-historian']")
 start_ctrl() { bin/pacp serve -db "${DATA:-$DIR}/pacp.db" -addr "$CTRL" >>"$DIR/controller.log" 2>&1 & CTRL_PID=$!; wait_http "http://$CTRL/"; }
 stop_ctrl() { kill "$CTRL_PID"; wait "$CTRL_PID" 2>/dev/null || true; }
 # no address file: each signed grant carries its device's controller-assigned tunnel address
-start_agent() { bin/pacp agent -seed "$DIR/seed.json" -listen "$AGENT" -sync 1s -backend wireguard -wg-iface pacpwg0 >>"$DIR/agent.log" 2>&1 & AGENT_PID=$!; wait_http "http://$AGENT/status"; }
+start_agent() { bin/pacp agent -seed "$DIR/seed.json" -listen "$AGENT" -sync 1s -backend wireguard -test-api -wg-iface pacpwg0 >>"$DIR/agent.log" 2>&1 & AGENT_PID=$!; wait_http "http://$AGENT/status"; }
 cleanup() { kill "${CTRL_PID:-}" "${AGENT_PID:-}" "${LAB_PID:-}" 2>/dev/null || true; }
 trap cleanup EXIT
 

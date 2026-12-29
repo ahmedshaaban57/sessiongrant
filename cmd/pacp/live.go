@@ -9,7 +9,9 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -39,6 +41,7 @@ type SeedFile struct {
 	AdminEmail       string            `json:"admin_email"`
 	EngineerEmail    string            `json:"engineer_email"`
 	AgentID          string            `json:"agent_id"`
+	AgentName        string            `json:"agent_name,omitempty"`
 	AgentToken       string            `json:"agent_token"`
 	Devices          map[string]string `json:"device_pubkeys"`
 	DevicePrivate    map[string]string `json:"device_private_keys"`
@@ -47,6 +50,9 @@ type SeedFile struct {
 	// ControllerCertPEM is the controller's self-signed HTTPS certificate.
 	// Agents pin it (they trust nothing else) when the URL is https.
 	ControllerCertPEM string `json:"controller_cert_pem,omitempty"`
+	// Fronted are the service addresses this gateway protects. Only gateway
+	// files have it (controller.GatewayFile).
+	Fronted []string `json:"services,omitempty"`
 }
 
 func runSeed(ctx context.Context, args []string) error {
@@ -184,6 +190,8 @@ func runServe(ctx context.Context, args []string) error {
 	fs.DurationVar(&o.AdminFreshness, "oidc-admin-freshness", 15*time.Minute, "admin actions from a console session need a sign-in no older than this")
 	fs.DurationVar(&o.SessionTTL, "session-ttl", 0, "console session absolute lifetime (0: default 8h)")
 	fs.DurationVar(&o.SessionIdle, "session-idle", 0, "console session idle timeout (0: default 1h)")
+	fs.StringVar(&o.PublicURL, "url", "", "address gateways use to reach this server, written into new gateway files (default: the address in the administrator's browser)")
+	fs.DurationVar(&o.RequestTTL, "request-ttl", controller.DefaultConfig().RequestTTL, "how long an access request waits for a decision before it expires (0: forever)")
 	fs.BoolVar(&o.DisableAdminToken, "disable-admin-token", false, "refuse the shared break-glass admin token")
 	fs.Parse(args)
 	if o.OIDC.Issuer != "" {
@@ -231,6 +239,8 @@ type serverOptions struct {
 	AdminFreshness    time.Duration // see httpapi.SessionConfig.AdminFreshness
 	SessionTTL        time.Duration // httpapi.SessionConfig.TTL (0: default)
 	SessionIdle       time.Duration // httpapi.SessionConfig.Idle (0: default)
+	PublicURL         string        // httpapi.Server.PublicURL
+	RequestTTL        time.Duration // controller.Config.RequestTTL
 }
 
 func splitList(s string) []string {
@@ -247,25 +257,34 @@ func splitList(s string) []string {
 // serves HTTPS only.
 func controllerServer(ctx context.Context, st *store.Store, addr, tlsDir string, o serverOptions) (*http.Server, error) {
 	cfg := controllerConfig()
-	cfg.DisableAdminToken = o.DisableAdminToken
+	cfg.DisableAdminToken, cfg.RequestTTL = o.DisableAdminToken, o.RequestTTL
 	c, err := controller.New(ctx, st, clock.Real{}, cfg)
 	if err != nil {
 		return nil, err
 	}
-	api := &httpapi.Server{C: c, Sessions: httpapi.SessionConfig{AdminFreshness: o.AdminFreshness, TTL: o.SessionTTL, Idle: o.SessionIdle}}
+	api := &httpapi.Server{C: c, Sessions: httpapi.SessionConfig{AdminFreshness: o.AdminFreshness, TTL: o.SessionTTL, Idle: o.SessionIdle}, PublicURL: strings.TrimSuffix(o.PublicURL, "/")}
+	if tlsDir != "" {
+		api.CertPEM = func() ([]byte, error) { return os.ReadFile(filepath.Join(tlsDir, tlsutil.CertFile)) }
+	}
 	if o.OIDC.Issuer != "" {
 		if api.Auth, err = oidcauth.New(ctx, o.OIDC, st, c.Now); err != nil {
 			return nil, err
 		}
 		log.Printf("console sign-in through OIDC issuer %s (admins: %v, engineers: %v)", o.OIDC.Issuer, o.OIDC.AdminGroups, o.OIDC.EngineerGroups)
 	}
-	srv := &http.Server{Addr: addr, Handler: logRequests(api.Handler()), ReadHeaderTimeout: 5 * time.Second}
+	srv := httpServer(addr, logRequests(api.Handler()))
 	if tlsDir != "" {
 		if srv.TLSConfig, err = tlsutil.ServerConfig(tlsDir); err != nil {
 			return nil, err
 		}
 	}
 	return srv, nil
+}
+
+// httpServer bounds how long one connection can hold a request open, so slow or
+// stuck clients cannot use up the server.
+func httpServer(addr string, h http.Handler) *http.Server {
+	return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 2 * time.Minute, IdleTimeout: 2 * time.Minute}
 }
 
 func serverURL(srv *http.Server) string {
@@ -347,12 +366,13 @@ func agentStateFile(seed string) string {
 
 func runAgent(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("agent", flag.ExitOnError)
-	seed := fs.String("seed", "var/seed.json", "seed file with agent id, token and controller key")
+	seed := gatewayFlag(fs)
 	url := fs.String("controller", "", "controller URL (default from seed file)")
 	listen := fs.String("listen", "127.0.0.1:8081", "local probe API address")
 	every := fs.Duration("sync", 2*time.Second, "sync interval")
 	backendKind := fs.String("backend", "simulated", "data plane: simulated | wireguard")
 	wgIface := fs.String("wg-iface", "wg0", "WireGuard interface (backend wireguard)")
+	testAPI := fs.Bool("test-api", false, "with -backend wireguard, also allow /partition on the local API (it cuts the agent off from the controller; for tests)")
 	fs.Parse(args)
 	sf, err := readSeed(*seed)
 	if err != nil {
@@ -361,15 +381,22 @@ func runAgent(ctx context.Context, args []string) error {
 	if *url == "" {
 		*url = sf.ControllerURL
 	}
-	backend, err := newBackend(*backendKind, *wgIface, agentStateFile(*seed))
+	backend, err := newBackend(*backendKind, *wgIface, agentStateFile(*seed), sf.Fronted)
 	if err != nil {
 		return err
 	}
-	srv, err := agentServer(ctx, sf, *url, *listen, backend, *every)
+	srv, err := agentServer(ctx, sf, *url, *listen, backend, *every, *testAPI)
 	if err != nil {
 		return err
 	}
 	return serveUntilSignal(ctx, srv)
+}
+
+// gatewayFlag adds -gateway, and its older name -seed, to fs.
+func gatewayFlag(fs *flag.FlagSet) *string {
+	p := fs.String("gateway", "var/seed.json", "this gateway's file, from the console or pacp add-gateway")
+	fs.StringVar(p, "seed", *p, "older name of -gateway; the server's own seed.json works too")
+	return p
 }
 
 func readSeed(path string) (SeedFile, error) {
@@ -387,7 +414,7 @@ func readSeed(path string) (SeedFile, error) {
 // agentServer starts an agent's sync loop (until ctx ends) and returns its
 // local probe API server. An https controller URL requires the pinned
 // certificate from the seed file.
-func agentServer(ctx context.Context, sf SeedFile, url, listen string, backend enforce.Backend, every time.Duration) (*http.Server, error) {
+func agentServer(ctx context.Context, sf SeedFile, url, listen string, backend enforce.Backend, every time.Duration, testAPI bool) (*http.Server, error) {
 	pub, err := base64.StdEncoding.DecodeString(sf.ControllerPubKey)
 	if err != nil || len(pub) != ed25519.PublicKeySize {
 		return nil, fmt.Errorf("bad controller public key in seed file")
@@ -401,7 +428,7 @@ func agentServer(ctx context.Context, sf SeedFile, url, listen string, backend e
 			return nil, err
 		}
 	}
-	ag := agent.New(agent.Config{ID: sf.AgentID, Name: "gw-plant-1", ControllerKey: ed25519.PublicKey(pub), SkewTolerance: time.Minute},
+	ag := agent.New(agent.Config{ID: sf.AgentID, Name: sf.AgentName, ControllerKey: ed25519.PublicKey(pub), SkewTolerance: time.Minute},
 		clock.NewRealMonotonic(), backend, client)
 	p := &agentProcess{ag: ag, client: client}
 
@@ -435,18 +462,40 @@ func agentServer(ctx context.Context, sf SeedFile, url, listen string, backend e
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /status", p.status)
 	mux.HandleFunc("POST /check", p.check)
-	mux.HandleFunc("POST /partition", p.partition)
+	if backend.Simulated() || testAPI {
+		mux.HandleFunc("POST /partition", p.partition)
+	}
 	mux.HandleFunc("POST /sync", func(w http.ResponseWriter, r *http.Request) {
 		p.syncOnce(r.Context())
 		p.status(w, r)
 	})
-	srv := &http.Server{Addr: listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	srv := httpServer(listen, localOnly(mux))
 	label := "[SIMULATED ENFORCEMENT]"
 	if !backend.Simulated() {
 		label = "[REAL ENFORCEMENT: " + backend.Name() + "]"
 	}
 	log.Printf("%s agent %s syncing with %s every %s; probe API on http://%s", label, sf.AgentID, url, every, listen)
 	return srv, nil
+}
+
+// localOnly refuses requests that a web page sent. The API has no password: it
+// listens on this machine only, but so does a browser, and any page open in it
+// could otherwise reach the agent. Programs send none of these headers. A name
+// in Host other than localhost is a page whose name was pointed here.
+func localOnly(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := r.Host
+		if hp, _, err := net.SplitHostPort(host); err == nil {
+			host = hp
+		}
+		_, err := netip.ParseAddr(strings.Trim(host, "[]"))
+		site := r.Header.Get("Sec-Fetch-Site")
+		if r.Header.Get("Origin") != "" || site != "" && site != "none" || err != nil && host != "localhost" {
+			http.Error(w, "this API is for programs on this machine, not for web pages", http.StatusForbidden)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 // tickEvery is how often the agent checks local deadlines and strict mode.

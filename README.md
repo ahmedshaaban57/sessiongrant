@@ -25,6 +25,8 @@ the console says so on every page.
 | ![Requests](docs/screenshots/requests.png) | ![Dark colours](docs/screenshots/access-dark.png) |
 | **People, devices, services and gateways** | **Add a device, with its key made in the browser** |
 | ![Setup](docs/screenshots/setup.png) | ![Add a device](docs/screenshots/add-device.png) |
+| **Add a gateway, with a file for it alone** | **An activity log that shows any change to it** |
+| ![Gateway file](docs/screenshots/gateway-file.png) | ![Activity](docs/screenshots/activity.png) |
 
 ## Quick start in 3 steps
 
@@ -52,6 +54,9 @@ pacp up -dir my-data
 pacp add-admin -dir my-data -email second@example.com -name "Second Admin"   # someone else must approve your requests
 ```
 
+**Add a gateway.** In **Setup**, **Add a gateway** gives you one file for that machine. Copy it there and run
+`pacp agent -gateway FILE`. The file holds that gateway's token only, so a lost gateway exposes nothing else.
+
 **Connect a device.** In **Setup**, set the gateway's WireGuard address once. After that, adding a device gives you a
 ready WireGuard file to import on it. The private key is made in the browser and is never sent to the server
 ([how it works](docs/WIREGUARD.md#a-ready-wireguard-file-for-each-device)).
@@ -62,9 +67,15 @@ Real blocking needs Linux with WireGuard and nftables: see [docs/WIREGUARD.md](d
 ## Learn more
 
 - [How to use it](docs/how-to-use/README.md): every page and button, five things to try, and fixes for common problems.
-- [How we made it](docs/how-we-made-it/README.md): the whole project explained from zero, step by step.
+- [How we made it](docs/how-we-make/README.md): the whole project explained from zero, step by step.
 
 Both are in Egyptian Arabic (بالعربي المصري) and English.
+
+## Compared with other products
+
+Tailscale, Teleport, Twingate and the others are bigger, older and safer to buy. What SessionGrant does that we did not find in
+them: it keeps *decided* and *confirmed by the gateway* apart, and states the latest moment a door can still be open. The honest
+comparison, with sources: [docs/COMPETITORS.md](docs/COMPETITORS.md).
 
 ## What the hard tests prove
 
@@ -80,12 +91,20 @@ failure with its root cause and every skip with its reason: [HARD_TESTS_REPORT.m
 | Chaos | kill the controller, kill the agent, cut the network, revoke while the agent is down, restarts; strict mode closes on time | 83 | 83 | 0 | 0 |
 | Attacks on grants and the API | unsigned, wrongly signed, tampered, expired, replayed, wrong device key, self-approval, clock jumps, forged agent reports, oversize bodies; Nebula as a second opinion | 105 | 105 | 0 | 0 |
 | OIDC with real Dex | wrong group, expired session, missing PKCE, tampered state | 33 | 32 | 0 | 1 |
-| Load and races | 600 grants and 300 revokes at once over HTTP | 17 | 17 | 0 | 0 |
-| **Total** | | **349** | **347** | **0** | **2** |
+| Load and size | 600 grants and 300 revokes at once over HTTP; a long history | 26 | 26 | 0 | 0 |
+| **Total** | | **358** | **356** | **0** | **2** |
 
-Also: `go test -race` finds 0 data races, and 9 Go fuzz targets on every API input found 0 crashes. The first run of
-the suite found 8 real bugs (36 failing checks); each was fixed in its own pull request and the whole suite re-run.
-Measured on Linux: revoke → traffic blocked in 0.83–0.95 s; strict mode (6 s offline limit) closes access 6.0–6.3 s
+Also checked on this version (29 December 2026):
+
+- `go test -race`: 0 data races. 13 fuzz targets, about 2.4 million random inputs: 0 crashes. `govulncheck`: 0 known vulnerabilities.
+- **370 bugs planted on purpose** in the security code ([`tests/hard/mutation`](tests/hard/mutation/)): the tests caught 338; the other 32 change
+  nothing in what the program does, each with its reason written down.
+- Every page and button in real Chrome: 64 of 64, and again 64 of 64 with the Windows program running under Wine.
+- The log's chain and an encrypted backup judged by Python and the official `age` program: 9 of 9.
+- Four virtual machines with their own kernels, kernel WireGuard and a user who tries to break out: 24 of 24, and 12 of 12 with power cuts.
+
+The first run of the suite found 8 real bugs (36 failing checks); each was fixed and the whole suite re-run.
+Measured on Linux: revoke → traffic blocked in 0.83–0.98 s; strict mode (6 s offline limit) closes access 6.0–6.3 s
 after the control path is cut.
 
 Run it yourself on Linux as root: `make hard`.
@@ -104,12 +123,15 @@ Run it yourself on Linux as root: `make hard`.
   to another host over a path that never crosses the gateway (a direct link, a
   shared switch), is outside what a network-access gateway can see. Put services
   on separate hosts/segments and harden each host as usual. The list of fronted
-  services is kept on the gateway's disk, so the guard is back as soon as the
-  agent starts after a reboot, even if the controller is unreachable. Until the
-  agent has started, and before its first ever sync, the guard is not there.
-- **Mostly tested with userspace wireguard-go.** The kernel WireGuard module was used in one test only, between four
-  virtual machines on one computer. Re-adding a removed peer can take about 15 s before the client re-handshakes ([docs/WIREGUARD.md](docs/WIREGUARD.md)).
-- **SQLite, one controller.** No Postgres, no clustering, no scheduled backups (`pacp backup` makes one when you run it).
+  services is kept on the gateway's disk. With the systemd units, `pacp-guard`
+  puts the block back before the network starts, even if the controller is
+  unreachable. Without them it returns when the agent starts, and before the
+  agent's first ever sync it is not there.
+- **Mostly tested with userspace wireguard-go.** The kernel WireGuard module is used only in the
+  break-out lab, between four virtual machines on one computer. No test ran between separate computers on a real network. Re-adding a removed peer can take about 15 s before the client re-handshakes ([docs/WIREGUARD.md](docs/WIREGUARD.md)).
+- **SQLite, one controller.** No Postgres, no clustering.
+- **The log shows changes, it does not prevent them.** Deleting the newest entries shows only against a saved head line, and
+  whoever holds the signing key can write a new log ([docs/SIGNING_KEY.md](docs/SIGNING_KEY.md)).
 - **Agents authenticate with a per-agent bearer token**, not mTLS. `pacp up` uses HTTPS with the certificate pinned by
   the agent; `pacp serve` without `-tls-dir` is plain HTTP and should only be used on a trusted network. Grants and
   snapshots are signed either way. The agent's local probe API
@@ -120,20 +142,19 @@ Run it yourself on Linux as root: `make hard`.
   `pacp add-admin`, so an admin cannot create a second admin account in the console to approve their own request. An
   admin could still add a made-up engineer and give that account access; the audit log records both steps, but nothing
   blocks it.
-- **Gateways are added on the server, not in the console.** You install WireGuard on the gateway yourself, then type its
-  public key and address in Setup.
+- **You install WireGuard on the gateway yourself**, then type its public key and address in Setup.
+- **Wine is not Windows, and macOS was not run** on this version.
 - **No external security review yet.** The hard tests are written by the same project.
 
 ## Future work
 
 These are planned and **not built yet**:
 
-- WireGuard as a first-class, managed part of the product (device enrolment, key rotation, the kernel module).
+- A trial on a real network between separate computers.
 - More than one agent per service (high availability).
 - Postgres as a database option.
 - IPv6 and UDP services.
 - Zero-downtime upgrades.
-- Scheduled, encrypted backups.
 - An external penetration test.
 
 The plan is to ship **one strong version that anyone can use first**, with the hard tests passing, and only then add
@@ -144,7 +165,7 @@ shaken means new problems show up in the tests, not in someone's network.
 
 ### Requirements
 
-- To run: nothing (prebuilt binaries). To build: Go 1.24 or newer. The module asks for go 1.26, and with `GOTOOLCHAIN=auto`
+- To run: nothing (prebuilt binaries). To build: Go 1.22 or newer. The module asks for Go 1.27.5, and with `GOTOOLCHAIN=auto`
   (the default) Go downloads it automatically.
 - Linux or macOS shell, `curl` and `python3` for the live demo script. `pacp` also builds natively on Windows and macOS (`GOOS=windows go build ./cmd/pacp` checked); there only the simulated backend is available, and `wglab` / `-backend wireguard` report that they need Linux (WSL2 works).
 - No cgo and no system SQLite (uses `modernc.org/sqlite`).
@@ -171,13 +192,17 @@ go run ./cmd/pacp audit  -db var/demo.db -source agent              # only agent
 
 ### Everything
 
+On Debian or Ubuntu the tests need `sudo apt install golang-go make nftables iproute2 python3` (Go downloads the exact version it needs by itself).
+Not root, or no `nft`? The tests that use the real firewall are skipped and say why.
+
 ```bash
-make test     # go test -count=1 ./...   (81 tests incl. the WireGuard/nftables tests in a netns, ~90 s as root)
+make test     # go test -count=1 ./...   (152 tests incl. the WireGuard/nftables tests in a netns, ~2 min as root)
 make demo     # fake-clock acceptance scenarios (31 checks)
 make live     # real processes and real clocks over HTTP, simulated enforcement (28 checks, ~60 s)
 make live-wg  # REAL enforcement: WireGuard tunnel + kernel nftables in a throwaway netns (63 checks, a few minutes, root)
 make live-oidc # console SSO against a REAL Dex v2.46.1 over HTTPS (16 checks; builds Dex once, see docs/OIDC.md)
 make hard     # hard tests with independent oracles, see HARD_TESTS_REPORT.md (root for enforcement and chaos)
+python3 tests/hard/mutation/run.py   # plants 370 bugs in a copy and checks that the tests notice (~10 min)
 ```
 
 ### Run it as a service: Docker or systemd
@@ -197,6 +222,7 @@ Each has an end-to-end check: `packaging/docker/smoke-test.sh` (8 checks), `sudo
 
 ```bash
 pacp backup  -dir pacp-data -out pacp-backup.zip        # safe while it is running
+pacp backup  -dir pacp-data -out-dir backups -keep 14 -passphrase-file pass.txt   # encrypted, keeps the newest 14
 pacp restore -from pacp-backup.zip -dir restored-data   # always into a new folder
 pacp up -dir restored-data                              # after the old server is stopped
 ```
@@ -210,7 +236,10 @@ what to check before giving access again. Details: [docs/BACKUP.md](docs/BACKUP.
 
 The key that signs grants is in `pacp.db.signing-key`, next to the database, or wherever `PACP_SIGNING_KEY_FILE` points.
 An older data folder is upgraded on the first start, with the same key, so gateways notice nothing. **Back the file up**:
-without it the server does not start. Details: [docs/SIGNING_KEY.md](docs/SIGNING_KEY.md).
+without it the server does not start. If it may have leaked, `pacp replace-key` makes a new one and closes all access.
+
+The same key signs the activity log: each entry is linked to the one before. `pacp audit-verify -dir pacp-data` checks the whole
+chain, and `pacp audit-export` saves it as CSV. Details: [docs/SIGNING_KEY.md](docs/SIGNING_KEY.md).
 
 ### Checking the console in a browser
 
@@ -286,11 +315,14 @@ When the controller runs with `-oidc-issuer`, the console signs in through OIDC
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/grants` | all grants with `status`, `recorded{}` and `agent_confirmed{}` |
+| GET | `/api/grants?recent=N` | grants with `status`, `recorded{}` and `agent_confirmed{}`; `recent` gives everything open and the newest N |
 | POST | `/api/grants` | `{user_email, device, service, duration, reason}` |
 | GET | `/api/grants/{id}` | one grant |
 | POST | `/api/grants/{id}/revoke` | `{reason}` |
-| GET | `/api/audit?source=controller\|agent&grant=ID` | audit trail |
+| GET | `/api/audit?source=controller\|agent&grant=ID&q=TEXT&limit=N` | audit trail |
+| GET | `/api/audit.csv` | the same as a CSV file (admin) |
+| POST | `/api/agents` | admin: `{name}` adds a gateway; the answer holds its file, once |
+| POST | `/api/agents/{id}/file` | admin: a new file for a gateway; the old one stops working |
 | GET | `/api/directory` | users, devices, services, agents with health (`in-contact`/`stale`/`never-synced`) |
 | POST | `/api/users` | admin: `{email, name}` adds an engineer; the answer holds their token, once |
 | POST | `/api/users/{id}/token` | admin: new token for an engineer; the old one stops working |

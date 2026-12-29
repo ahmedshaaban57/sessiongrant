@@ -1,0 +1,25 @@
+# One backup of the server's data, started every night by pacp-backup.timer.
+# Copy /var/lib/pacp-backups to another machine: a backup on the same disk does
+# not survive the disk. To encrypt, put a passphrase in a file that user pacp can
+# read and set PACP_BACKUP_OPTIONS=-passphrase-file /path in /etc/pacp/pacp.env.
+[Unit]
+Description=pacp backup
+
+[Service]
+Type=oneshot
+User=pacp
+Group=pacp
+Environment=PACP_BACKUP_KEEP=14
+Environment=PACP_BACKUP_OPTIONS=
+EnvironmentFile=-/etc/pacp/pacp.env
+StateDirectory=pacp pacp-backups
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/local/bin/pacp backup -dir /var/lib/pacp -out-dir /var/lib/pacp-backups -keep ${PACP_BACKUP_KEEP} $PACP_BACKUP_OPTIONS
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes

@@ -1,0 +1,10 @@
+[Unit]
+Description=pacp backup every night
+
+[Timer]
+OnCalendar=*-*-* 03:15
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

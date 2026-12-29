@@ -44,7 +44,7 @@ hard_seed() {
 start_ctrl() { $BIN serve -db "$DIR/pacp.db" -addr "$CTRL" >>"$DIR/controller.log" 2>&1 & CTRL_PID=$!; wait_http "http://$CTRL/"; }
 stop_ctrl() { kill "$CTRL_PID" 2>/dev/null; wait "$CTRL_PID" 2>/dev/null || true; }
 kill9_ctrl() { kill -9 "$CTRL_PID" 2>/dev/null; wait "$CTRL_PID" 2>/dev/null || true; }
-start_agent() { $BIN agent -seed "$DIR/seed.json" -listen "$AGENT" -sync "${SYNC:-1s}" -backend wireguard -wg-iface pacpwg0 >>"$DIR/agent.log" 2>&1 & AGENT_PID=$!; wait_http "http://$AGENT/status"; }
+start_agent() { $BIN agent -seed "$DIR/seed.json" -listen "$AGENT" -sync "${SYNC:-1s}" -backend wireguard -test-api -wg-iface pacpwg0 >>"$DIR/agent.log" 2>&1 & AGENT_PID=$!; wait_http "http://$AGENT/status"; }
 kill9_agent() { kill -9 "$AGENT_PID" 2>/dev/null; wait "$AGENT_PID" 2>/dev/null || true; }
 start_lab() {
   $BIN wglab -seed "$DIR/seed.json" -iface pacpwg0 -listen "$LAB" >>"$DIR/wglab.log" 2>&1 & LAB_PID=$!

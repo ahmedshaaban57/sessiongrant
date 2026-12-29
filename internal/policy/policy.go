@@ -198,6 +198,10 @@ const (
 	ReportExpiredLocally ReportKind = "expired_locally"
 	// ReportRejected: the grant failed verification and was not applied.
 	ReportRejected ReportKind = "rejected"
+	// ReportProblem: something on the gateway failed and is retried, or was
+	// changed by other software and put back. It does not say that a grant is
+	// not installed; ReportRejected does.
+	ReportProblem ReportKind = "problem"
 	// ReportDecision: an access check the agent evaluated (allow or deny).
 	ReportDecision ReportKind = "access_decision"
 	// ReportClockSkew: the agent's wall clock disagrees with the controller's

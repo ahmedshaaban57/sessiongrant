@@ -9,8 +9,29 @@ pacp backup -dir pacp-data -out pacp-backup.zip
 It works while the server is running: SQLite writes a consistent copy (`VACUUM INTO`), so no half-finished change gets
 in. The zip holds the database, the [signing key](SIGNING_KEY.md), `seed.json`, the HTTPS certificate and key, and a checksum of each file.
 
-**Keep the file as safe as the server.** It holds the keys and tokens that run the system, and it is not encrypted. Put it
-on another computer or in encrypted storage.
+**Keep the file as safe as the server.** It holds the keys and tokens that run the system. Put it on another computer, and encrypt it
+if others can reach that place.
+
+### Encrypted
+
+```bash
+printf 'use a long passphrase of your own' > pass.txt
+pacp backup -dir pacp-data -out pacp-backup.zip.age -passphrase-file pass.txt
+```
+
+The first line of the file is the passphrase, at least 12 characters. The format is [age](https://age-encryption.org): the ordinary
+program opens it too (`age -d -o pacp-backup.zip pacp-backup.zip.age`). **Keep the passphrase somewhere other than the server and the
+backup.** Without it nobody can open the file.
+
+### Every day by itself
+
+```bash
+pacp backup -dir pacp-data -out-dir backups -keep 14 -passphrase-file pass.txt
+```
+
+Each run adds one file named by its time (UTC) and then deletes all but the newest 14 of the series. Other files in the folder are not
+touched. Start it from cron or Task Scheduler. On Linux with systemd, `install.sh --backup` sets up a daily timer
+([packaging/systemd](../packaging/systemd/README.md)). Copy the folder to another computer: a backup on the same disk is lost with it.
 
 ## Restore it
 
@@ -19,7 +40,7 @@ pacp restore -from pacp-backup.zip -dir restored-data
 pacp up -dir restored-data
 ```
 
-Stop the old server first. The restore always makes a new folder and never writes over an existing one. It checks the
+For an encrypted backup, add `-passphrase-file pass.txt`. Stop the old server first. The restore always makes a new folder and never writes over an existing one. It checks the
 checksums and the database, and it only creates the folder when everything has worked. The checksums find a damaged file,
 not one that someone changed on purpose, so only restore a backup that you made and kept.
 
@@ -59,5 +80,7 @@ old access was dropped with the rest, so the new device does not inherit any.
 
 - `internal/demo/restore_test.go`: a gateway keeps running through a restore. No device gets through afterwards, including
   with access that the restored server never knew.
-- `cmd/pacp/backup_test.go`: backs up a running server, refuses damaged files, restores, starts, and gives access again.
+- `cmd/pacp/backup_test.go` and `commands_test.go`: back up a running server, refuse damaged files, a wrong passphrase or one changed byte,
+  restore, start, and give access again.
+- `tests/hard/files/check.py`: the official `age` program opens an encrypted backup, and Python checks what is inside.
 - `make live-wg` (W6): the same with real WireGuard traffic.

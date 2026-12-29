@@ -13,7 +13,9 @@ normal Linux service.
 | `pacp-controller.service` | the controller (HTTPS API + console). First start seeds `/var/lib/pacp`. |
 | `pacp-agent.service` | the enforcement agent, **SIMULATED** backend by default |
 | `pacp.env` | settings, installed as `/etc/pacp/pacp.env` |
-| `pacp-agent-wireguard.conf` | optional drop-in for REAL WireGuard + nftables enforcement |
+| `pacp-agent-wireguard.conf` | drop-in for REAL WireGuard + nftables enforcement (`--wireguard` installs it) |
+| `pacp-guard.service` | at boot, before the network: the services behind this gateway are reachable only through the tunnel |
+| `pacp-backup.service`, `.timer` | a backup every night, the newest 14 kept (`--backup` installs them) |
 | `install.sh` | installs everything (needs root) |
 | `smoke-test.sh` | checks an installed setup end to end (13 checks) |
 
@@ -37,23 +39,39 @@ sudo cat /var/lib/pacp/seed.json                  # admin token for the console
 - Both services run as the unprivileged user `pacp`, with no Linux
   capabilities and a read-only view of the system except `/var/lib/pacp`
   (`systemd-analyze security` rates both 3.0 "OK").
-- To let agents on other machines connect: set `PACP_ADDR=0.0.0.0:8443`, and
-  **before the first start** set `PACP_URL` and `PACP_TLS_HOSTS` to the server's
-  IP or name (they go into the certificate). Copy `seed.json` to the agent
-  machine as `/etc/pacp/seed.json` (owner `pacp`, mode 600) and set
-  `PACP_SEED=/etc/pacp/seed.json` there. Note: `seed.json` is the demo seed and
-  holds every demo secret, so treat it like a password file.
-- Real enforcement: create the WireGuard interface first, then
-  `sudo install -D -m644 packaging/systemd/pacp-agent-wireguard.conf /etc/systemd/system/pacp-agent.service.d/wireguard.conf`
-  and `sudo systemctl daemon-reload && sudo systemctl restart pacp-agent`.
+- **Your own data instead of the samples:** before the first start, set `PACP_ADMIN_EMAIL` and `PACP_ADMIN_NAME` in
+  `/etc/pacp/pacp.env` (copy `packaging/systemd/pacp.env` there first; `install.sh` keeps it).
 
-**Tested:** install, both services, restart, crash recovery (SIGKILL), grant
-confirmed by the agent service, revoke, file permissions, no capabilities: on
-Ubuntu 24.04 systemd 255 in a privileged container (13/13), and in CI on the
-GitHub Ubuntu runner. The WireGuard drop-in, with the
-agent on a machine of its own, was run in the four-machine lab
-(a test kept in the private development repository, Ubuntu 24.04). **Not tested:** other
-distributions.
+### A gateway on another machine, with real blocking
+
+On the **server**, before its first start, set in `/etc/pacp/pacp.env`: `PACP_ADDR=0.0.0.0:8443`, and the server's address in `PACP_URL`
+(`https://192.168.1.50:8443`) and `PACP_TLS_HOSTS` (`192.168.1.50`). Then `sudo packaging/systemd/install.sh --no-agent`.
+
+In the console, **Setup → Add a gateway** gives a file for that machine (or on the server:
+`sudo -u pacp pacp add-gateway -dir /var/lib/pacp -name plant-2 -out /tmp/plant-2.json`). Treat it like a password.
+
+On the **gateway**, with a WireGuard interface `wg0` that is up and gets up at boot (`systemctl enable wg-quick@wg0`):
+
+```bash
+sudo packaging/systemd/install.sh --gateway plant-2.json --wireguard
+```
+
+- Then type the gateway's WireGuard public key and address in **Setup**.
+- The agent runs unprivileged with `CAP_NET_ADMIN` only. That is enough for kernel WireGuard. Userspace WireGuard (`wireguard-go`) lets
+  only root use its control socket.
+- To replace a gateway's file, use **New gateway file** in Setup and run the same command again.
+
+### Backups
+
+`sudo packaging/systemd/install.sh --backup` adds a nightly backup in `/var/lib/pacp-backups`. Copy that folder to another computer. To
+encrypt, put a passphrase in a file that user `pacp` can read and set `PACP_BACKUP_OPTIONS=-passphrase-file /etc/pacp/backup-pass` in
+`/etc/pacp/pacp.env`.
+
+**Tested** (29 December 2026, Ubuntu 24.04, systemd 255, privileged containers): install, both services, restart, crash recovery
+(SIGKILL), a grant confirmed by the agent service, revoke, file permissions, no capabilities (13/13); the nightly backup; and a gateway
+with `--gateway --wireguard` on a machine of its own with real traffic, a reboot while the server was unreachable, and a revoke (9/9; that
+kernel has no WireGuard, so it used `wireguard-go` and ran the agent as root). The unprivileged agent with kernel WireGuard ran in the
+four-machine lab. **Not tested:** other distributions.
 
 ## بالمصري (للمبتدئين)
 
@@ -79,11 +97,24 @@ sudo cat /var/lib/pacp/seed.json                  # الـ admin token للكو�
 
 - الخدمتين شغّالين بيوزر عادي اسمه `pacp` من غير أي صلاحيات زيادة، ومش قادرين
   يكتبوا غير في `/var/lib/pacp`.
-- الـ agent افتراضياً **محاكاة (SIMULATED)**. للتطبيق الحقيقي بـ WireGuard فيه ملف
-  `pacp-agent-wireguard.conf`، بس ده **لسه ما اتجرّبش تحت systemd**.
-- `seed.json` فيه كل الأسرار بتاعة الديمو، عامله زي ملف باسوردات.
+- الـ agent افتراضياً **محاكاة (SIMULATED)**.
+- `seed.json` فيه كل الأسرار، عامله زي ملف باسوردات.
+- **بياناتك إنت بدل بيانات التجربة:** قبل أول تشغيل، حط `PACP_ADMIN_EMAIL` و`PACP_ADMIN_NAME` في `/etc/pacp/pacp.env`.
 
-**اتجرّب:** التسطيب، الخدمتين، الـ restart، رجوع الخدمة لوحدها بعد ما نقتلها، grant
-اتأكد من الـ agent، الـ revoke، الصلاحيات. (13/13 على Ubuntu 24.04 جوه container،
-وكمان في الـ CI على GitHub). **ما اتجرّبش:** WireGuard تحت systemd، agent على جهاز تاني،
-توزيعات Linux تانية.
+### بوّاب على جهاز تاني، ومنع حقيقي
+
+1. على **السيرفر** قبل أول تشغيل، في `/etc/pacp/pacp.env`: خلّي `PACP_ADDR=0.0.0.0:8443`، وحط عنوان السيرفر في `PACP_URL` و`PACP_TLS_HOSTS`. وبعدين
+   `sudo packaging/systemd/install.sh --no-agent`.
+2. من الصفحة: **Setup** وبعدين **Add a gateway**. هينزّل ملف خاص بالبوّاب ده. عامله زي باسورد.
+3. انقل الملف لجهاز **البوّاب**. لازم يكون عليه WireGuard شغال باسم `wg0`. وبعدين:
+
+```bash
+sudo packaging/systemd/install.sh --gateway plant-2.json --wireguard
+```
+
+4. اكتب مفتاح WireGuard وعنوان البوّاب في **Setup**.
+
+**backup كل يوم:** `sudo packaging/systemd/install.sh --backup`. الملفات في `/var/lib/pacp-backups`، وبيفضل آخر 14. انقلهم على جهاز تاني.
+
+**اتجرّب** (29 ديسمبر 2026، Ubuntu 24.04): التسطيب، الخدمتين، الـ restart، رجوع الخدمة لوحدها بعد ما نقتلها، grant وrevoke، والصلاحيات (13/13).
+والـ backup اليومي. وبوّاب حقيقي على جهاز لوحده مع restart والسيرفر مقطوع (9/9). **ما اتجرّبش:** توزيعات Linux تانية.

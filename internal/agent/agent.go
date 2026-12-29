@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"net/netip"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -75,6 +76,9 @@ type localGrant struct {
 type expiredGrant struct {
 	at  time.Time
 	why string
+	// unsure: the backend could not remove it. The end is not confirmed to the
+	// controller until a check of the data plane shows that it is gone.
+	unsure bool
 }
 
 // Agent is a simulated (or, with a different Backend, real) enforcement agent.
@@ -100,6 +104,7 @@ type Agent struct {
 	revUnchecked map[string]bool
 	endDone      map[string]bool             // Snapshot.Ended entries already verified and reported
 	specs        map[string]policy.GrantSpec // every grant ever installed, for explaining denials
+	failed       map[string]string           // retried actions that fail now, and the text last reported
 	outbox       []policy.Report
 	seq          int64
 	lastSync     *time.Time // agent wall clock of last successful sync
@@ -109,6 +114,7 @@ type Agent struct {
 	// most recent successful sync; hasContact is false until the first one.
 	lastContactMono time.Duration
 	hasContact      bool
+	verifiedMono    time.Duration
 	seqAligned      bool // report numbering aligned with the controller
 	// restoreID is the controller's Snapshot.RestoreID as of the last snapshot
 	// applied; restoreKnown is false until the first one.
@@ -130,7 +136,7 @@ func absDur(d time.Duration) time.Duration {
 // New constructs an agent.
 func New(cfg Config, clk Clock, backend enforce.Backend, cp ControlPlane) *Agent {
 	return &Agent{cfg: cfg, clk: clk, backend: backend, cp: cp,
-		grants: map[string]*localGrant{}, expired: map[string]expiredGrant{}, revAcked: map[string]bool{}, removeFailed: map[string]bool{}, revUnchecked: map[string]bool{}, endDone: map[string]bool{}, specs: map[string]policy.GrantSpec{}}
+		grants: map[string]*localGrant{}, expired: map[string]expiredGrant{}, revAcked: map[string]bool{}, removeFailed: map[string]bool{}, revUnchecked: map[string]bool{}, endDone: map[string]bool{}, specs: map[string]policy.GrantSpec{}, failed: map[string]string{}}
 }
 
 // ID returns the agent's ID.
@@ -139,14 +145,103 @@ func (a *Agent) ID() string { return a.cfg.ID }
 // Backend returns the agent's enforcement backend.
 func (a *Agent) Backend() enforce.Backend { return a.backend }
 
+const (
+	// maxBatch reports go into one request, so a gateway that was offline for
+	// long never sends more than the controller accepts (1 MiB).
+	maxBatch = 200
+	// maxRounds bounds one Sync. What is left goes with the next one.
+	maxRounds = 20
+	// maxDetail bounds the free text of one report.
+	maxDetail = 2000
+	// maxQueued: beyond this, answers to access checks are not kept. They are
+	// for display; everything that confirms something is always kept.
+	maxQueued = 10000
+	// keepEnded is how long an ended grant is remembered here.
+	keepEnded = 24 * time.Hour
+	// verifyEvery is how often a real backend checks its rules are there.
+	verifyEvery = time.Second
+)
+
 // queue appends a report to the outbox. Caller holds a.mu.
 func (a *Agent) queue(r policy.Report) {
+	if r.Kind == policy.ReportDecision && len(a.outbox) >= maxQueued {
+		return
+	}
+	if len(r.Detail) > maxDetail {
+		r.Detail = strings.ToValidUTF8(r.Detail[:maxDetail], "") + "…"
+	}
 	a.seq++
 	r.Seq = a.seq
 	r.AgentTime = a.clk.Now().UTC()
 	r.AgentMonotonic = a.clk.Monotonic()
 	r.Simulated = a.backend.Simulated()
 	a.outbox = append(a.outbox, r)
+}
+
+// failing reports a failure that is retried on every tick or sync once, and
+// again only if its text changes. detail "" means that it works now. what names
+// the retried action. Caller holds a.mu.
+func (a *Agent) failing(what, detail string, r policy.Report) {
+	if detail == "" {
+		delete(a.failed, what)
+		return
+	}
+	if a.failed[what] == detail {
+		return
+	}
+	a.failed[what] = detail
+	r.Detail = detail
+	if r.Kind == "" {
+		r.Kind = policy.ReportProblem
+	}
+	a.queue(r)
+}
+
+// refuse reports a grant that was not installed. The controller sends it again
+// with every snapshot, so the same reason is reported once. Caller holds a.mu.
+func (a *Agent) refuse(id, detail string) {
+	a.failing(grantKey+id, detail, policy.Report{Kind: policy.ReportRejected, GrantID: id})
+}
+
+const grantKey = "grant "
+
+// forget drops what is remembered about grants that ended long ago, so the
+// memory of an agent that runs for months stays small. Their signed expiry has
+// passed, so they cannot come back. Caller holds a.mu.
+//
+// Answers to a revocation or an ended grant are remembered only while the
+// controller still asks: it stops when it has stored the answer.
+func (a *Agent) forget(last policy.Snapshot) {
+	asked := make(map[string]bool, len(last.Grants)+len(last.Revoked)+len(last.Ended))
+	for _, sg := range last.Grants {
+		asked[grantKey+sg.Spec.GrantID] = true
+	}
+	for _, id := range last.Revoked {
+		asked[id] = true
+	}
+	for _, sg := range last.Ended {
+		asked[sg.Spec.GrantID] = true
+	}
+	for id := range a.failed {
+		if strings.HasPrefix(id, grantKey) && !asked[id] {
+			delete(a.failed, id)
+		}
+	}
+	for _, m := range []map[string]bool{a.revAcked, a.revUnchecked, a.removeFailed, a.endDone} {
+		for id := range m {
+			if !asked[id] {
+				delete(m, id)
+			}
+		}
+	}
+	now := a.clk.Now()
+	for id, s := range a.specs {
+		if a.grants[id] != nil || now.Sub(s.ExpiresAt) < keepEnded {
+			continue
+		}
+		delete(a.specs, id)
+		delete(a.expired, id)
+	}
 }
 
 // expireDue removes every grant whose local deadline has passed. Caller
@@ -170,16 +265,17 @@ func (a *Agent) expireDue(ctx context.Context) {
 		default:
 			continue
 		}
-		// Removal from a simulated backend cannot fail; a real backend
-		// failure is reported and the grant is still dropped from the local
-		// table so Check denies (fail closed).
-		detail := why
-		if err := a.takeAway(ctx, id); err != nil {
-			detail += "; backend remove failed: " + err.Error()
-		}
+		// The grant leaves the local table even when the backend fails, so
+		// Check denies (fail closed). The kernel's own timeout and Sweep
+		// finish the removal; only then is the end confirmed.
+		err := a.takeAway(ctx, id)
 		delete(a.grants, id)
-		a.expired[id] = expiredGrant{at: wall, why: why}
-		a.queue(policy.Report{Kind: policy.ReportExpiredLocally, GrantID: id, DeviceKey: g.spec.DevicePubKey, ServiceID: g.spec.ServiceID, Detail: detail})
+		a.expired[id] = expiredGrant{at: wall, why: why, unsure: err != nil}
+		r := policy.Report{Kind: policy.ReportExpiredLocally, GrantID: id, DeviceKey: g.spec.DevicePubKey, ServiceID: g.spec.ServiceID, Detail: why}
+		if err != nil {
+			r.Kind, r.Detail = policy.ReportProblem, why+", but its rule could not be removed yet: "+err.Error()
+		}
+		a.queue(r)
 	}
 	a.enforceStrict(ctx)
 }
@@ -201,7 +297,7 @@ func (a *Agent) enforceStrict(ctx context.Context) {
 		switch {
 		case stale && !g.suspended:
 			if err := a.takeAway(ctx, id); err != nil {
-				a.queue(policy.Report{Kind: policy.ReportRejected, GrantID: id, Detail: "strict suspend: backend remove failed: " + err.Error()})
+				a.queue(policy.Report{Kind: policy.ReportProblem, GrantID: id, Detail: "strict suspend: backend remove failed: " + err.Error()})
 			}
 			g.suspended = true
 		case !stale && g.suspended:
@@ -212,9 +308,10 @@ func (a *Agent) enforceStrict(ctx context.Context) {
 			rule := enforce.Rule{GrantID: id, DeviceKey: g.deviceKey, TunnelIP: g.tunnelIP, ServiceID: g.spec.ServiceID, ServiceAddr: g.spec.ServiceAddr,
 				TTL: ttl}
 			if err := a.backend.Apply(ctx, rule); err != nil {
-				a.queue(policy.Report{Kind: policy.ReportRejected, GrantID: id, Detail: "strict resume: backend apply failed: " + err.Error()})
+				a.failing("resume "+id, "strict resume: backend apply failed, will retry: "+err.Error(), policy.Report{GrantID: id})
 				continue
 			}
+			a.failing("resume "+id, "", policy.Report{})
 			g.suspended = false
 		}
 	}
@@ -238,9 +335,23 @@ func (a *Agent) Tick(ctx context.Context) {
 	defer a.mu.Unlock()
 	a.expireDue(ctx)
 	if s, ok := a.backend.(enforce.Sweeper); ok {
+		detail := ""
 		if err := s.Sweep(); err != nil {
-			a.queue(policy.Report{Kind: policy.ReportRejected, Detail: "backend sweep failed: " + err.Error()})
+			detail = "backend sweep failed, will retry: " + err.Error()
 		}
+		a.failing("sweep", detail, policy.Report{})
+	}
+	if v, ok := a.backend.(enforce.Verifier); ok && a.clk.Monotonic()-a.verifiedMono >= verifyEvery {
+		a.verifiedMono = a.clk.Monotonic()
+		detail := ""
+		repaired, err := v.Verify()
+		if repaired != "" {
+			a.queue(policy.Report{Kind: policy.ReportProblem, Detail: repaired + "; put back"})
+		}
+		if err != nil {
+			detail = "cannot check that the rules are in place, will retry: " + err.Error()
+		}
+		a.failing("verify", detail, policy.Report{})
 	}
 }
 
@@ -279,10 +390,11 @@ func (a *Agent) Sync(ctx context.Context) error {
 		}
 		a.seqAligned = true
 	}
-	// Two rounds: the first applies the snapshot (generating acks), the
-	// second delivers those acks so the controller sees them promptly.
-	for round := 0; round < 2; round++ {
-		batch := append([]policy.Report(nil), a.outbox...)
+	// The first round applies the snapshot (generating acks), the next one
+	// delivers those acks so the controller sees them promptly. More rounds
+	// are needed only for a backlog larger than one batch.
+	for round := 0; round < maxRounds; round++ {
+		batch := append([]policy.Report(nil), a.outbox[:min(len(a.outbox), maxBatch)]...)
 		// Anchor local deadlines at the moment the request is sent. The
 		// controller builds the snapshot after it receives the request, so
 		// (expires_at - controller_time) counted from here can only end
@@ -310,6 +422,7 @@ func (a *Agent) Sync(ctx context.Context) error {
 		a.apply(ctx, snap, sentMono)
 		a.enforceStrict(ctx)
 		if len(a.outbox) == 0 {
+			a.forget(snap)
 			break
 		}
 	}
@@ -328,11 +441,13 @@ func newNonce() string {
 var ErrBadSnapshot = policy.ErrBadSnapshot
 
 func (a *Agent) verifySnapshot(snap policy.Snapshot, nonce string) error {
-	if err := policy.VerifySnapshot(a.cfg.ControllerKey, snap, a.cfg.ID, nonce); err != nil {
-		a.queue(policy.Report{Kind: policy.ReportRejected, Detail: "controller answer refused: " + err.Error()})
-		return err
+	err := policy.VerifySnapshot(a.cfg.ControllerKey, snap, a.cfg.ID, nonce)
+	detail := ""
+	if err != nil {
+		detail = "controller answer refused: " + err.Error()
 	}
-	return nil
+	a.failing("snapshot", detail, policy.Report{})
+	return err
 }
 
 // startAfterRestore handles a controller that was restored from a backup. It
@@ -351,9 +466,10 @@ func (a *Agent) startAfterRestore(ctx context.Context, snap policy.Snapshot) {
 	}
 	for id := range a.grants {
 		if err := a.backend.Remove(ctx, id); err != nil {
-			a.queue(policy.Report{Kind: policy.ReportRejected, Detail: "controller restored from a backup: could not remove grant " + id + ", will retry: " + err.Error()})
+			a.failing("restore "+id, "controller restored from a backup: could not remove grant "+id+", will retry: "+err.Error(), policy.Report{})
 			continue
 		}
+		a.failing("restore "+id, "", policy.Report{})
 		delete(a.grants, id)
 	}
 	if len(a.grants) > 0 {
@@ -394,24 +510,23 @@ func (a *Agent) apply(ctx context.Context, snap policy.Snapshot, anchor time.Dur
 	for _, sg := range snap.Grants {
 		id := sg.Spec.GrantID
 		if err := policy.Verify(a.cfg.ControllerKey, sg); err != nil {
-			a.queue(policy.Report{Kind: policy.ReportRejected, GrantID: id, Detail: err.Error()})
+			a.refuse(id, err.Error())
 			continue
 		}
 		key, err := wgtypes.ParseKey(sg.Spec.DevicePubKey)
 		if err != nil {
-			a.queue(policy.Report{Kind: policy.ReportRejected, GrantID: id, Detail: "bad device key: " + err.Error()})
+			a.refuse(id, "bad device key: "+err.Error())
 			continue
 		}
 		var tip netip.Addr
 		if sg.Spec.DeviceTunnelIP != "" {
 			if tip, err = netip.ParseAddr(sg.Spec.DeviceTunnelIP); err != nil {
-				a.queue(policy.Report{Kind: policy.ReportRejected, GrantID: id, Detail: "bad device tunnel address: " + err.Error()})
+				a.refuse(id, "bad device tunnel address: "+err.Error())
 				continue
 			}
 		}
 		if sg.Spec.IssuedAt.Sub(ctrlNow) > a.cfg.SkewTolerance {
-			a.queue(policy.Report{Kind: policy.ReportRejected, GrantID: id, Detail: "issued in the future: issued_at " +
-				sg.Spec.IssuedAt.UTC().Format(time.RFC3339) + " is ahead of controller time " + ctrlNow.UTC().Format(time.RFC3339)})
+			a.refuse(id, "issued in the future: issued_at "+sg.Spec.IssuedAt.UTC().Format(time.RFC3339)+" is ahead of the controller's clock")
 			continue
 		}
 		// The signed lifetime (ExpiresAt - IssuedAt) is a hard cap: the
@@ -446,9 +561,10 @@ func (a *Agent) apply(ctx context.Context, snap policy.Snapshot, anchor time.Dur
 		rule := enforce.Rule{GrantID: id, DeviceKey: key, TunnelIP: tip, ServiceID: sg.Spec.ServiceID, ServiceAddr: sg.Spec.ServiceAddr,
 			TTL: ttl}
 		if err := a.backend.Apply(ctx, rule); err != nil {
-			a.queue(policy.Report{Kind: policy.ReportRejected, GrantID: id, Detail: "backend apply failed: " + err.Error()})
+			a.refuse(id, "backend apply failed, will retry: "+err.Error())
 			continue
 		}
+		a.refuse(id, "")
 		a.specs[id] = sg.Spec
 		a.grants[id] = &localGrant{spec: sg.Spec, deviceKey: key, tunnelIP: tip, deadlineMono: deadline}
 		a.queue(policy.Report{Kind: policy.ReportInstalled, GrantID: id, DeviceKey: sg.Spec.DevicePubKey, ServiceID: sg.Spec.ServiceID,
@@ -468,7 +584,7 @@ func (a *Agent) apply(ctx context.Context, snap policy.Snapshot, anchor time.Dur
 				// showing REVOCATION PENDING and the next sync retries.
 				if !a.removeFailed[id] {
 					a.removeFailed[id] = true
-					a.queue(policy.Report{Kind: policy.ReportRejected, GrantID: id, DeviceKey: g.spec.DevicePubKey, ServiceID: g.spec.ServiceID,
+					a.queue(policy.Report{Kind: policy.ReportProblem, GrantID: id, DeviceKey: g.spec.DevicePubKey, ServiceID: g.spec.ServiceID,
 						Detail: "revocation not applied yet, will retry: backend remove failed: " + err.Error()})
 				}
 				continue
@@ -480,7 +596,7 @@ func (a *Agent) apply(ctx context.Context, snap policy.Snapshot, anchor time.Dur
 			a.queue(policy.Report{Kind: policy.ReportRemoved, GrantID: id, DeviceKey: g.spec.DevicePubKey, ServiceID: g.spec.ServiceID})
 			continue
 		}
-		if e, ok := a.expired[id]; ok {
+		if e, ok := a.expired[id]; ok && !e.unsure {
 			a.revAcked[id] = true
 			a.queue(policy.Report{Kind: policy.ReportNotPresent, GrantID: id, Detail: "already removed: " + e.why})
 			continue
@@ -494,7 +610,7 @@ func (a *Agent) apply(ctx context.Context, snap policy.Snapshot, anchor time.Dur
 		if !ok {
 			if !a.revUnchecked[id] {
 				a.revUnchecked[id] = true
-				a.queue(policy.Report{Kind: policy.ReportRejected, GrantID: id,
+				a.queue(policy.Report{Kind: policy.ReportProblem, GrantID: id,
 					Detail: "revocation not confirmed: controller sent no signed spec, so the data plane cannot be checked"})
 			}
 			continue
@@ -508,9 +624,11 @@ func (a *Agent) apply(ctx context.Context, snap policy.Snapshot, anchor time.Dur
 	// A backend that cannot do this (the simulator) simply does not implement
 	// the interface, and the guarantee is documented as WireGuard-only.
 	if g, ok := a.backend.(enforce.ServiceGuard); ok {
+		detail := ""
 		if err := g.GuardServices(snap.FrontedServices); err != nil {
-			a.queue(policy.Report{Kind: policy.ReportRejected, Detail: "service guard incomplete, will retry: " + err.Error()})
+			detail = "service guard incomplete, will retry: " + err.Error()
 		}
+		a.failing("guard", detail, policy.Report{})
 	}
 }
 
@@ -523,7 +641,7 @@ func (a *Agent) verifyEnded(ended []policy.SignedGrant) {
 		if a.endDone[id] || a.grants[id] != nil {
 			continue // already answered, or still held (it will expire locally and report that)
 		}
-		if _, gone := a.expired[id]; gone {
+		if e, gone := a.expired[id]; gone && !e.unsure {
 			continue // this process expired or removed it and has reported that
 		}
 		if a.verifyAbsent(sg, "expired") {
@@ -563,6 +681,10 @@ func (a *Agent) verifyAbsent(sg policy.SignedGrant, how string) bool {
 	if err != nil {
 		return false
 	}
+	why := "this agent process never held the grant"
+	if a.expired[id].unsure {
+		why = "the rule could not be removed at first"
+	}
 	var detail string
 	if permits {
 		cover := ""
@@ -575,9 +697,12 @@ func (a *Agent) verifyAbsent(sg policy.SignedGrant, how string) bool {
 		if cover == "" {
 			return false // the data plane allows it and nothing explains why: do not confirm
 		}
-		detail = fmt.Sprintf("this agent process never held the grant; the data plane allows this device to this service only under live grant %s", cover)
+		detail = fmt.Sprintf("%s; the data plane allows this device to this service only under live grant %s", why, cover)
 	} else {
-		detail = fmt.Sprintf("this agent process never held the grant (it was not running or restarted when the grant was %s, or was never sent it); data plane checked now: %s to %s is not allowed", how, tip, rule.ServiceAddr)
+		if !a.expired[id].unsure {
+			why += " (it was not running or restarted when the grant was " + how + ", or was never sent it)"
+		}
+		detail = fmt.Sprintf("%s; data plane checked now: %s to %s is not allowed", why, tip, rule.ServiceAddr)
 	}
 	if present, left, known := prober.AtStart(rule); known {
 		if present {

@@ -30,6 +30,7 @@ type fakeCP struct {
 	grants   []policy.SignedGrant
 	revoked  []string
 	revokedG []policy.SignedGrant
+	ended    []policy.SignedGrant
 	offline  bool
 	latency  time.Duration
 	received []policy.Report
@@ -43,7 +44,7 @@ func (f *fakeCP) Sync(_ context.Context, agentID, nonce string, reps []policy.Re
 		return policy.Snapshot{}, agent.ErrUnreachable
 	}
 	f.received = append(f.received, reps...)
-	snap := policy.Snapshot{ControllerTime: f.ctrlClk.Now(), Grants: f.grants, Revoked: f.revoked, RevokedGrants: f.revokedG}
+	snap := policy.Snapshot{ControllerTime: f.ctrlClk.Now(), Grants: f.grants, Revoked: f.revoked, RevokedGrants: f.revokedG, Ended: f.ended}
 	// The response takes `latency` to arrive at the agent.
 	if f.ctrlTime != nil {
 		snap.ControllerTime = *f.ctrlTime
@@ -448,7 +449,7 @@ func TestFailedRemovalIsNotAcknowledged(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if k := r.cp.kinds(); k[policy.ReportRemoved] != 0 || k[policy.ReportNotPresent] != 0 || k[policy.ReportRejected] != 1 {
+	if k := r.cp.kinds(); k[policy.ReportRemoved] != 0 || k[policy.ReportNotPresent] != 0 || k[policy.ReportProblem] != 1 {
 		t.Fatalf("failed removal must be reported once and never acknowledged, got %v", k)
 	}
 	fb.fail = false
@@ -529,7 +530,7 @@ func TestRevocationWithoutSpecIsNotConfirmedBlind(t *testing.T) {
 	if k[policy.ReportNotPresent] != 0 || k[policy.ReportRemoved] != 0 || k[policy.ReportEndVerified] != 0 {
 		t.Fatalf("revocation confirmed without a data-plane check: %v", k)
 	}
-	if k[policy.ReportRejected] != 1 {
+	if k[policy.ReportProblem] != 1 {
 		t.Fatalf("want exactly one 'cannot check' report, got %v", k)
 	}
 }
@@ -666,5 +667,132 @@ func TestReplayedOrEditedSnapshotRefused(t *testing.T) {
 		if ag.Check(context.Background(), r.device, "svc1").Allowed {
 			t.Errorf("%s snapshot: access allowed", name)
 		}
+	}
+}
+
+// brokenBackend is a simulator whose clean-up always fails.
+type sim = enforce.Simulated
+
+type brokenBackend struct {
+	*sim
+	repaired string
+	verifies int
+}
+
+func (b *brokenBackend) Sweep() error { return errors.New("no permission") }
+func (b *brokenBackend) Verify() (string, error) {
+	b.verifies++
+	r := b.repaired
+	b.repaired = ""
+	return r, nil
+}
+
+func TestRepeatedFailureIsReportedOnce(t *testing.T) {
+	r := newRig(t)
+	b := &brokenBackend{sim: enforce.NewSimulated()}
+	agent.SetBackend(r.ag, b)
+	sg := r.addGrant(t, "g1", 2*time.Hour)
+	sg.Spec.ServiceID = "changed after signing"
+	r.cp.grants[0] = sg
+	ctx := context.Background()
+	problems := func() int { return r.cp.kinds()[policy.ReportRejected] + r.cp.kinds()[policy.ReportProblem] }
+	for range 50 {
+		r.advance(200 * time.Millisecond)
+		r.ag.Tick(ctx)
+		if err := r.ag.Sync(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := problems(); n != 2 {
+		t.Fatalf("one failing clean-up and one refused grant are 2 reports, got %d", n)
+	}
+	if b.verifies < 9 || b.verifies > 11 {
+		t.Fatalf("10 seconds of ticks must check the rules about 10 times, got %d", b.verifies)
+	}
+	b.repaired = "table was removed"
+	r.advance(time.Second)
+	r.ag.Tick(ctx)
+	if n := problems(); n != 2 {
+		t.Fatal("not synced yet")
+	}
+	if err := r.ag.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := problems(); n != 3 {
+		t.Fatalf("a repair must be reported, got %d", n)
+	}
+}
+
+func TestEndedGrantsAreForgotten(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	for i := range 30 {
+		r.addGrant(t, fmt.Sprintf("g%d", i), time.Hour)
+	}
+	if err := r.ag.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.advance(2 * time.Hour)
+	if err := r.ag.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := agent.Remembered(r.ag); n != 60 {
+		t.Fatalf("recently ended grants explain denials and must be kept (30 specs + 30 ends), have %d", n)
+	}
+	r.advance(25 * time.Hour)
+	if err := r.ag.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := agent.Remembered(r.ag); n != 0 {
+		t.Fatalf("still remembers %d entries", n)
+	}
+	if r.allowed(t) {
+		t.Fatal("a forgotten grant that the controller still sends must stay denied")
+	}
+}
+
+// stuckBackend cannot remove rules until told to.
+type stuckBackend struct {
+	*sim
+	stuck bool
+}
+
+func (b *stuckBackend) Remove(ctx context.Context, id string) error {
+	if b.stuck {
+		return errors.New("no permission")
+	}
+	return b.sim.Remove(ctx, id)
+}
+
+func TestExpiryIsConfirmedOnlyOnceTheRuleIsGone(t *testing.T) {
+	r := newRig(t)
+	b := &stuckBackend{sim: enforce.NewSimulated(), stuck: true}
+	agent.SetBackend(r.ag, b)
+	ctx := context.Background()
+	sg := r.addGrant(t, "g1", time.Hour)
+	if err := r.ag.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.advance(2 * time.Hour)
+	r.cp.grants, r.cp.ended = nil, []policy.SignedGrant{sg}
+	for range 3 {
+		if err := r.ag.Sync(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	k := r.cp.kinds()
+	if k[policy.ReportExpiredLocally]+k[policy.ReportEndVerified] != 0 || k[policy.ReportProblem] != 1 {
+		t.Fatalf("the rule is still there, so its end must not be confirmed: %v", k)
+	}
+	if r.allowed(t) {
+		t.Fatal("the agent itself must deny")
+	}
+	b.stuck = false
+	b.Remove(ctx, "g1")
+	if err := r.ag.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if k := r.cp.kinds(); k[policy.ReportEndVerified] != 1 {
+		t.Fatalf("now the end must be confirmed: %v", k)
 	}
 }

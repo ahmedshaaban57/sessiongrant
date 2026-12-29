@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ahmedshaaban57/sessiongrant/internal/brand"
+	"github.com/ahmedshaaban57/sessiongrant/internal/controller"
 	"github.com/ahmedshaaban57/sessiongrant/internal/store"
 	"github.com/ahmedshaaban57/sessiongrant/internal/tlsutil"
 )
@@ -68,7 +70,7 @@ func startUp(ctx context.Context, cfg upConfig) (*upRunning, error) {
 	if err != nil {
 		return nil, err
 	}
-	base := "https://" + cfg.Addr
+	base := "https://" + openableAddr(cfg.Addr)
 	var sf SeedFile
 	if _, err := os.Stat(db); err != nil {
 		if sf, err = seedDB(ctx, db, seedPath, base, certPEM); err != nil {
@@ -78,6 +80,13 @@ func startUp(ctx context.Context, cfg upConfig) (*upRunning, error) {
 	} else if sf, err = readSeed(seedPath); err != nil {
 		return nil, err
 	}
+	if sf.ControllerCertPEM != string(certPEM) && tlsutil.SameKey([]byte(sf.ControllerCertPEM), certPEM) {
+		// The certificate was renewed. Gateways pin its key, which is the same.
+		sf.ControllerCertPEM = string(certPEM)
+		if err := writeSeed(seedPath, sf); err != nil {
+			return nil, err
+		}
+	}
 	if sf.ControllerCertPEM != string(certPEM) {
 		return nil, fmt.Errorf("%s does not match the certificate in %s; delete %s to start fresh", seedPath, tlsDir, cfg.Dir)
 	}
@@ -85,12 +94,16 @@ func startUp(ctx context.Context, cfg upConfig) (*upRunning, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctrl, err := controllerServer(ctx, st, cfg.Addr, tlsDir, serverOptions{})
+	opts := serverOptions{RequestTTL: controller.DefaultConfig().RequestTTL}
+	if !isUnspecified(cfg.Addr) {
+		opts.PublicURL = base
+	}
+	ctrl, err := controllerServer(ctx, st, cfg.Addr, tlsDir, opts)
 	if err != nil {
 		st.Close()
 		return nil, err
 	}
-	backend, err := newBackend(cfg.Backend, cfg.WGIface, filepath.Join(cfg.Dir, "pacp-fronted.json"))
+	backend, err := newBackend(cfg.Backend, cfg.WGIface, filepath.Join(cfg.Dir, "pacp-fronted.json"), sf.Fronted)
 	if err != nil {
 		st.Close()
 		return nil, err
@@ -128,7 +141,7 @@ func startUp(ctx context.Context, cfg upConfig) (*upRunning, error) {
 		}
 	}
 	// The agent starts once the controller answers, so its first sync succeeds.
-	agentSrv, err := agentServer(ctx, sf, base, cfg.AgentAddr, backend, 2*time.Second)
+	agentSrv, err := agentServer(ctx, sf, base, cfg.AgentAddr, backend, 2*time.Second, false)
 	if err != nil {
 		return fail(err)
 	}
@@ -163,8 +176,21 @@ Opening the console signed in as the admin:
 
 // hostOf returns the host part of a host:port address.
 func hostOf(addr string) string {
-	host, _, _ := strings.Cut(addr, ":")
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
 	return host
+}
+
+// openableAddr is where this computer reaches a server that listens on addr:
+// "all addresses" (0.0.0.0, [::] or nothing) is not one a browser can open.
+func openableAddr(addr string) string {
+	if !isUnspecified(addr) {
+		return addr
+	}
+	_, port, _ := net.SplitHostPort(addr)
+	return net.JoinHostPort("127.0.0.1", port)
 }
 
 // openBrowser opens url in the user's browser, including from WSL.

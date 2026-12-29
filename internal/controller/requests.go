@@ -21,6 +21,19 @@ var ErrSelfApproval = errors.New("controller: requester cannot decide their own 
 // ErrRequestDecided is returned when a request was already approved or denied.
 var ErrRequestDecided = store.ErrNotPending
 
+// ErrRequestExpired is returned when a request waited longer than
+// Config.RequestTTL.
+var ErrRequestExpired = errors.New("controller: this request waited too long for a decision and has expired; ask for a new one")
+
+// RequestStatus is the request's status now: pending, approved, denied or
+// expired. Expiry is worked out here and never stored.
+func (c *Controller) RequestStatus(r store.AccessRequest) string {
+	if r.Status == "pending" && c.cfg.RequestTTL > 0 && c.Now().Sub(r.CreatedAt) >= c.cfg.RequestTTL {
+		return "expired"
+	}
+	return r.Status
+}
+
 // RequestAccess records a pending access request from requesterID.
 func (c *Controller) RequestAccess(ctx context.Context, requesterID, deviceID, serviceID string, d time.Duration, reason string) (store.AccessRequest, error) {
 	u, err := c.st.GetUser(ctx, requesterID)
@@ -136,8 +149,11 @@ func (c *Controller) decidePrecheck(ctx context.Context, adminID, requestID stri
 	if r.RequesterID == adminID {
 		return r, ErrSelfApproval
 	}
-	if r.Status != "pending" {
-		return r, ErrRequestDecided
+	switch c.RequestStatus(r) {
+	case "pending":
+		return r, nil
+	case "expired":
+		return r, ErrRequestExpired
 	}
-	return r, nil
+	return r, ErrRequestDecided
 }

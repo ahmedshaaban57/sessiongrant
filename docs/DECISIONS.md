@@ -17,4 +17,10 @@ The choices behind the program and why they were made. Missing numbers were abou
 | D19 | improvements | The signing key moved from the database to its own file. A start without the file stops, and never makes a new key. | A copied database no longer gives away the power to sign grants. A new key would be refused by every gateway, so making one quietly would hide the problem. |
 | D20 | publishing | The license is MIT. | The owner's choice, 2026-12-22. Every library built in allows it. |
 | D22 | enforcement | A service behind the gateway is reachable only through the tunnel. The gateway takes the list of services from the signed snapshot, and a restarted agent takes over the list already in the kernel, or after a reboot the copy it saved on disk. | Before, a compromised host behind the gateway could reach another service with no grant. Starting with an empty list would reopen that whenever the controller is unreachable. |
+| D23 | v0.5.0 | Each gateway gets its own file with its own token. `seed.json` stays for the demo and for the gateway that `init` makes. | A stolen gateway file exposes one gateway, not every secret. |
+| D24 | v0.5.0 | The activity log is a chain of hashes signed with the existing signing key, not a second key and not a remote log. | One secret to protect. Its limits (whoever holds the key, a cut tail) are stated in docs/SIGNING_KEY.md. |
+| D25 | v0.5.0 | Backups are encrypted with the `age` library. | A known format that other software can open; nothing of our own design. |
+| D26 | v0.5.0 | Replacing the signing key closes all access, with no period in which both keys work. | The key is replaced when it may be stolen; a period with both would keep the thief's key useful. |
+| D27 | v0.5.0 | A pending request ends after 24 hours. | An old request approved by mistake opens a door nobody needs any more. |
+| D28 | v0.5.0 | Left out: UDP and IPv6, a standby gateway, Postgres, notifications, session recording, device health checks, rate limiting, an Arabic interface. | Each belongs to a different product or needs its own round of real tests; the reasons are in docs/how-we-make (chapter 11). |
 

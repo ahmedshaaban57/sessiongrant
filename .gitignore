@@ -5,3 +5,14 @@
 /dist/
 /pacp-data/
 *.signing-key
+# files the guide's commands make: keys, tokens, backups
+/gateway-*.json
+/new-gateway-files/
+/new-files/
+/pass.txt
+/my-passphrase.txt
+/pacp-backup*
+/backups/
+/activity.csv
+/my-data/
+/restored-data/

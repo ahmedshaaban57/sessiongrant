@@ -15,6 +15,16 @@ plane behind the same `enforce.Backend` interface the simulator implements.
 | Agent restart | `NewWireGuard` deletes and recreates the table (closed until the next sync reinstalls the snapshot). |
 | Agent death | Elements keep their kernel timeouts, so access still ends at the grant's deadline with no agent process running (W3). |
 
+## The guard: fronted services only through the tunnel
+
+The signed snapshot lists the services this gateway stands in front of. Their addresses are in the nftables set `fronted`, and traffic to
+them that did not arrive on the WireGuard interface is dropped, on the `forward` hook and on `input` (a service on the gateway machine
+itself). The list is taken over when the agent restarts and saved in `pacp-fronted.json` for a reboot. `pacp guard`, run by
+`pacp-guard.service` before the network starts, installs the block from that file at boot.
+
+On every sync the agent compares the table with what it should be (`Verify`). If another program flushed or changed it, for example a
+firewall manager that reloads its rules, the agent puts it back and reports a problem, which the console shows.
+
 Strict mode is now enforced on the data plane as well: once a strict grant has
 gone without controller contact for `max_offline`, the agent removes its rule
 (`Remove`), and it applies it again with the remaining TTL after a good sync.
@@ -117,14 +127,15 @@ namespace changes.
 ## Not done
 
 - IPv6, UDP services, and service CIDRs (only IPv4 TCP host:port).
-- The kernel WireGuard module was used in one test, between four virtual
-  machines (2026-12-23). The suites above use wireguard-go; the code path is the
+- The kernel WireGuard module was used in the break-out lab, between four virtual
+  machines (last on 2026-12-29). The suites above use wireguard-go; the code path is the
   same wgctrl API.
-- The set of fronted services (`fronted`: traffic to them that did not arrive on
-  the tunnel is dropped) is carried over when the agent restarts, and saved to
-  `pacp-fronted.json` for a reboot. The agent installs it when it starts, so
-  there is no guard between boot and agent start, before the first ever sync, or
-  after a reboot if that file could not be written (the agent reports that).
+- Without the `pacp-guard` service, the block on fronted services starts with the agent, so it is missing between boot and agent start. In
+  any setup it is missing before the first ever sync, and after a reboot if `pacp-fronted.json` could not be written (the agent reports
+  that).
+- Between another program's change to the rules and the next sync (2 s), the change is in force.
+- Userspace WireGuard (`wireguard-go`) lets only root use its control socket, so the agent must then run as root. With kernel WireGuard
+  the unprivileged service user is enough.
 - Runtime Tailscale wall-clock-step test: blocked here. Stepping
   CLOCK_REALTIME needs the container's system clock, which is shared and
   outside the project. Linux time namespaces cannot offset CLOCK_REALTIME, and

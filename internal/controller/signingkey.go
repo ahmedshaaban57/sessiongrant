@@ -73,6 +73,9 @@ func loadSigningKey(ctx context.Context, st *store.Store, path string) (key ed25
 	if err != nil {
 		return nil, false, err
 	}
+	if err := finishKeyReplacement(path, pub); err != nil {
+		return nil, false, err
+	}
 	key, err = readSigningKey(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		switch {
@@ -164,4 +167,17 @@ func writeSigningKey(path, dbPath string, key ed25519.PrivateKey) error {
 		d.Close()
 	}
 	return nil
+}
+
+// ErrKeyReplaced: the signing key was replaced while this process was running.
+var ErrKeyReplaced = errors.New("controller: the signing key was replaced; restart this server")
+
+// CheckSigningKey reports ErrKeyReplaced if the database now belongs to another
+// key than the one this controller signs with.
+func (c *Controller) CheckSigningKey(ctx context.Context) error {
+	pub, err := c.st.GetSetting(ctx, signingPublicSetting)
+	if err == nil && !c.PublicKey().Equal(ed25519.PublicKey(pub)) {
+		err = ErrKeyReplaced
+	}
+	return err
 }

@@ -1,10 +1,7 @@
 // Command pacp is the private-access control plane demo CLI.
 //
-//	pacp demo   [-db path]            run the acceptance scenarios (simulated enforcement)
-//	pacp status [-db path]            show every grant: recorded vs agent-confirmed state
-//	pacp audit  [-db path] [-grant id] [-source controller|agent]
-//	pacp seed | serve | agent         live mode with real clocks over HTTP
-//	pacp wglab                        WireGuard + nftables test network (throwaway netns only)
+//	pacp up      server and gateway on one computer, and the console
+//	pacp         without a command lists them all
 package main
 
 import (
@@ -46,6 +43,16 @@ func main() {
 		err = runAddAdmin(ctx, os.Args[2:])
 	case "new-token":
 		err = runNewToken(ctx, os.Args[2:])
+	case "add-gateway":
+		err = runAddGateway(ctx, os.Args[2:])
+	case "replace-key":
+		err = runReplaceKey(ctx, os.Args[2:])
+	case "audit-verify":
+		err = runAuditVerify(ctx, os.Args[2:])
+	case "audit-export":
+		err = runAuditExport(ctx, os.Args[2:])
+	case "guard":
+		err = runGuard(ctx, os.Args[2:])
 	case "backup":
 		err = runBackup(ctx, os.Args[2:])
 	case "restore":
@@ -72,21 +79,36 @@ func main() {
 var version = "dev"
 
 func usage() {
-	fmt.Fprintln(os.Stderr, `usage:
-  pacp up     [-dir pacp-data] [-no-browser]           ONE COMMAND: HTTPS controller + agent, opens the console signed in
-  pacp init   -admin-email you@example.com -admin-name "Your Name" [-dir pacp-data]   your own empty setup, no sample data; then: pacp up
-  pacp add-admin -email a@example.com -name "Name" [-dir pacp-data]                   add another administrator (only on the server)
-  pacp new-token -email a@example.com [-dir pacp-data]                                replace a person's personal token (only on the server)
-  pacp backup  -out FILE.zip [-dir pacp-data]          copy everything into one file; works while pacp is running
-  pacp restore -from FILE.zip -dir NEW-FOLDER          make a new data folder from a backup; closes all access that was open
-  pacp demo   [-db var/demo.db]
-  pacp status [-db var/demo.db] [-at RFC3339]
-  pacp audit  [-db var/demo.db] [-grant ID] [-source controller|agent]
-  pacp seed   [-db var/pacp.db] [-out var/seed.json]      create a live database + demo identities
-  pacp serve  [-db var/pacp.db] [-addr 127.0.0.1:8080]    controller: HTTP API + web console
-  pacp agent  [-seed var/seed.json] [-listen 127.0.0.1:8081] [-backend simulated|wireguard -wg-iface IF]  (device tunnel addresses come signed in each grant)
-                                                          enforcement agent over HTTP (simulated by default)
-  pacp wglab  [-seed var/seed.json] [-iface pacpwg0]      WireGuard test network; client addresses come from the controller; run only in a throwaway netns`)
+	fmt.Fprintln(os.Stderr, `usage: pacp COMMAND [options]          (pacp COMMAND -h lists the options)
+
+Start here
+  up            ONE COMMAND: server + gateway on this computer, opens the console signed in
+                [-dir pacp-data] [-no-browser]
+  init          your own empty setup, no sample data; then: pacp up
+                -admin-email you@example.com -admin-name "Your Name" [-dir pacp-data]
+
+Look after a server (run on the server itself, with [-dir pacp-data])
+  add-admin     add another administrator            -email a@example.com -name "Name"
+  new-token     replace a person's personal token    -email a@example.com
+  add-gateway   register a gateway, write its file   -name plant-2 [-url https://SERVER:8443] [-replace]
+  backup        copy everything into one file        -out FILE.zip | -out-dir FOLDER [-keep N] [-passphrase-file FILE]
+  restore       new data folder from a backup        -from FILE -dir NEW-FOLDER [-passphrase-file FILE]
+  audit-verify  check that nobody edited the activity log [-head HEAD]
+  audit-export  save the activity log as a CSV file  -out activity.csv
+  replace-key   new signing key, after the old one may have leaked   -admin-email a@example.com
+
+Run the parts separately
+  serve         server: HTTPS API + web console      -db FILE -tls-dir DIR [-addr 127.0.0.1:8443]
+  agent         gateway                              -gateway FILE [-backend simulated|wireguard -wg-iface wg0]
+  guard         block plain traffic to the gateway's services at boot, before the agent runs (Linux)
+  seed          database + demo identities for serve and agent
+
+Demo and tests
+  demo          run the acceptance scenarios (simulated time and enforcement)
+  status        every grant: what was recorded, what the gateway confirmed   [-db var/demo.db]
+  audit         print the activity log               [-db var/demo.db] [-grant ID] [-source controller|agent]
+  wglab         WireGuard test network, only in a throwaway network namespace
+  version       print the version`)
 }
 
 const banner = `

@@ -116,3 +116,30 @@ func TestUpServesHTTPSAndAgentConfirms(t *testing.T) {
 	call("POST", "/api/grants/"+id+"/revoke", `{"reason":"up test done"}`)
 	waitStatus("REVOKED (agent confirmed removal)")
 }
+
+// "All addresses" is right for listening, but no browser can open it.
+func TestUpOnAllAddresses(t *testing.T) {
+	for in, want := range map[string]string{"0.0.0.0:8443": "127.0.0.1:8443", ":8443": "127.0.0.1:8443", "[::]:8443": "127.0.0.1:8443",
+		"127.0.0.1:8443": "127.0.0.1:8443", "192.168.1.5:8443": "192.168.1.5:8443", "server.lan:8443": "server.lan:8443", "[::1]:8443": "[::1]:8443"} {
+		if got := openableAddr(in); got != want {
+			t.Errorf("%s: %s, want %s", in, got, want)
+		}
+	}
+	for in, want := range map[string]string{"[::1]:8443": "::1", "server.lan:8443": "server.lan", ":8443": ""} {
+		if got := hostOf(in); got != want {
+			t.Errorf("host of %s: %q, want %q", in, got, want)
+		}
+	}
+	_, port, _ := net.SplitHostPort(freeAddr(t))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	u, err := startUp(ctx, upConfig{Dir: t.TempDir(), Addr: "0.0.0.0:" + port, AgentAddr: freeAddr(t), Backend: "simulated", Out: io.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.URL != "https://127.0.0.1:"+port+"/" {
+		t.Errorf("console address: %s", u.URL)
+	}
+	cancel()
+	u.Wait()
+}

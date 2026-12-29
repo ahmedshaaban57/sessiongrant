@@ -72,13 +72,13 @@ func TestBackupAndRestoreARunningSetup(t *testing.T) {
 		t.Fatalf("grant: %d %v", code, g)
 	}
 	waitFor(call, admin, tok, g["id"].(string), "ACTIVE (agent confirmed)")
-	if err := backup(context.Background(), dir, zipPath); err != nil {
+	if err := backup(context.Background(), dir, zipPath, ""); err != nil {
 		t.Fatalf("backup while running: %v", err)
 	}
 	if fi, _ := os.Stat(zipPath); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Errorf("backup file mode %v, want 0600", fi.Mode())
 	}
-	if backup(context.Background(), dir, zipPath) == nil {
+	if backup(context.Background(), dir, zipPath, "") == nil {
 		t.Error("backup overwrote an existing file")
 	}
 	stop()
@@ -87,25 +87,25 @@ func TestBackupAndRestoreARunningSetup(t *testing.T) {
 	if err := os.Rename(key, key+".away"); err != nil {
 		t.Fatal(err)
 	}
-	if err := backup(context.Background(), dir, filepath.Join(root, "nokey.zip")); err == nil {
+	if err := backup(context.Background(), dir, filepath.Join(root, "nokey.zip"), ""); err == nil {
 		t.Error("made a backup without the signing key")
 	}
 	if err := os.Rename(key+".away", key); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, _, err := restore(context.Background(), zipPath, dir, ""); err == nil {
+	if _, _, err := restore(context.Background(), zipPath, dir, "", ""); err == nil {
 		t.Error("restore wrote into a folder that holds data")
 	}
 	b, _ := os.ReadFile(zipPath)
 	bad := filepath.Join(root, "bad.zip")
 	os.WriteFile(bad, append(bytes.Clone(b[:len(b)/3]), b[len(b)/3+1:]...), 0o600)
 	for _, from := range []string{bad, filepath.Join(dir, "seed.json")} {
-		if _, _, err := restore(context.Background(), from, filepath.Join(root, "bad"), ""); err == nil {
+		if _, _, err := restore(context.Background(), from, filepath.Join(root, "bad"), "", ""); err == nil {
 			t.Errorf("restored from the bad file %s", from)
 		}
 	}
-	_, res, err := restore(context.Background(), zipPath, restored, "")
+	_, res, err := restore(context.Background(), zipPath, restored, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

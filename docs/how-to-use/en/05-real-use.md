@@ -3,7 +3,7 @@
 This page is for people comfortable with a terminal. To learn or to demonstrate, the earlier pages are enough.
 
 **First:** this is a well-tested prototype with no outside security review. Do not put it in front of anything important. What
-is missing is in [the list](../../how-we-made-it/en/11-whats-missing.md).
+is missing is in [the list](../../how-we-make/en/11-whats-missing.md).
 
 ## See real blocking without touching your network
 
@@ -42,16 +42,49 @@ Details: [WIREGUARD.md](../../WIREGUARD.md).
   through the gateway today will be cut off.
 - The program controls who **reaches** a server. What happens after sign-in, such as someone using a mistake to become root, is up to
   that server, so harden it.
-- Have the gateway's program start with the machine. The protection in the second point starts with it, even if the main server is
-  unreachable. Only the very first time does it need to reach the server first.
-- `v0.4.0-rc3` and earlier: after the whole machine restarts, that protection returns after the first contact with the server, so
-  check that it has reached it.
+- Have the gateway's program start with the machine. `install.sh --gateway FILE --wireguard` does it, and adds a small service that puts
+  the protection in the second point up before the network starts.
+
+### Add a gateway on another machine
+
+1. Start the server so that other machines can reach it, and allow port 8443 in its firewall:
+
+```bash
+pacp up -dir pacp-data -addr 0.0.0.0:8443
+```
+
+2. Open the console at the server's real address, for example `https://192.168.1.50:8443`. In **Setup**, press **Add a gateway** and download
+   the file. Or run this on the server, with its real address:
+
+```bash
+pacp add-gateway -dir pacp-data -name plant-2 -url https://192.168.1.50:8443
+```
+
+3. Move `gateway-plant-2.json` to the gateway machine privately, then run there:
+
+```bash
+pacp agent -gateway gateway-plant-2.json
+```
+
+4. In **Setup** its card changes to **In contact**. Now add services and choose this gateway for them.
 
 ## Keep it running in the background
 
 `docker compose up -d`, or `sudo packaging/systemd/install.sh` for systemd services. Both run the simulated gateway. Real
 WireGuard was tested as a systemd service on Ubuntu 24.04; the steps are in the
 [systemd README](../../../packaging/systemd/README.md). Inside Docker it is **untested**.
+
+## Is the log still as it was written?
+
+Each entry carries a fingerprint of the one before it, signed with the server's key. This checks all of them:
+
+```bash
+pacp audit-verify -dir pacp-data
+```
+
+It prints `OK`, or the first entry that was changed, added or removed, and a line that starts with `Head:`. Keep that line somewhere else. Next time, add it
+with `-head`, and the command also notices if the newest entries were cut off. Save the log as a file for Excel with
+`pacp audit-export -dir pacp-data -out activity.csv`.
 
 ## Company sign-in (SSO)
 
@@ -65,7 +98,22 @@ These also work on Windows, with `pacp.exe` in place of `pacp`. Make a backup wh
 pacp backup -dir pacp-data -out pacp-backup.zip
 ```
 
-The file holds every key and is not encrypted. Keep it somewhere safe on another computer. To restore, stop the old server, then:
+The file holds every key. Keep it somewhere safe on another computer. To encrypt it, put a passphrase of at least 12 characters in a text file and
+name that file:
+
+```bash
+pacp backup -dir pacp-data -out pacp-backup.zip.age -passphrase-file my-passphrase.txt
+```
+
+Without the passphrase nobody can open the backup, you included, so keep it somewhere else too. For a series that keeps only the newest 14:
+
+```bash
+pacp backup -dir pacp-data -out-dir backups -keep 14
+```
+
+On Linux with systemd, `install.sh --backup` runs that every night.
+
+To restore, stop the old server, then (add `-passphrase-file` if the backup is encrypted):
 
 ```bash
 pacp restore -from pacp-backup.zip -dir restored-data
@@ -85,5 +133,14 @@ access on Tuesday, the backup does not know, and would have let them back in. Th
 The folder holds `pacp.db.signing-key`, the seal that signs all access. **Without it the server does not start**, and whoever
 takes it can forge access. A backup includes it. A folder from an older version is upgraded on its first start; after that the
 older version cannot open it, so copy it first if you may go back.
+
+**If you think somebody has the key,** stop the server and run:
+
+```bash
+pacp replace-key -dir pacp-data -admin-email you@example.com
+```
+
+It makes a new key, revokes all open access, and writes a new file for every gateway into `new-gateway-files`. Then start the server and put
+each file on its gateway. Until a gateway has its new file, it does not obey the server.
 
 Next: [6. If something goes wrong](06-problems.md)

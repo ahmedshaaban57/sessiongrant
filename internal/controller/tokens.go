@@ -61,17 +61,19 @@ func (c *Controller) CheckAdminToken(ctx context.Context, tok string) error {
 	return c.checkToken(ctx, "admin_token_sha256", tok)
 }
 
+func agentTokenKey(agentID string) string { return "agent_token_sha256:" + agentID }
+
 // IssueAgentToken creates (or replaces) an agent's sync token.
 func (c *Controller) IssueAgentToken(ctx context.Context, agentID string) (string, error) {
 	if _, err := c.st.GetAgent(ctx, agentID); err != nil {
 		return "", err
 	}
-	return c.issueToken(ctx, "agent_token_sha256:"+agentID)
+	return c.issueToken(ctx, agentTokenKey(agentID))
 }
 
 // CheckAgentToken verifies an agent's sync token.
 func (c *Controller) CheckAgentToken(ctx context.Context, agentID, tok string) error {
-	return c.checkToken(ctx, "agent_token_sha256:"+agentID, tok)
+	return c.checkToken(ctx, agentTokenKey(agentID), tok)
 }
 
 // AgentByToken finds the agent a bearer token belongs to, so the sync

@@ -39,3 +39,45 @@ finishes the job. Two things to know:
 
 The server does not start, and says which file it needs. It never makes a new key for an existing database. Put the file
 back from a backup. `pacp backup` includes the key and refuses to make a backup without it.
+
+## Replacing the key
+
+If somebody may have copied the key, stop the server and run:
+
+```bash
+pacp replace-key -dir pacp-data -admin-email you@example.com -out-dir new-files
+```
+
+It makes a new key, **revokes all open access**, stops every gateway's old file, and writes a new file for each gateway into `new-files`.
+Copy each to its gateway and restart the agent there. Then give access again. People's tokens and devices stay as they are.
+
+- The old key opens nothing on a gateway that has its new file. A gateway **without** its new file still obeys the old key, so replace
+  the files soon. What it already holds ends at its signed time.
+- If the command is cut off, the next start either finishes the change or leaves the old key, never half of each.
+- A backup made before the change holds the old key. Make a new backup.
+
+## The activity log is signed too
+
+Every entry of the activity log is linked to the one before it and signed, so a later change to the database shows:
+
+```bash
+pacp audit-verify -dir pacp-data
+```
+
+It prints `OK` and a **head** (the newest entry's number and hash), or the first entry that was changed. Keep the head line on another
+computer and give it next time with `-head`: that is the only way to notice that the newest entries were cut off.
+
+What it cannot do: whoever holds the signing key can write a new log from the start, and entries from before v0.5.0 are vouched for only
+from the moment of the upgrade.
+
+### The format, for checking it with another program
+
+`tests/hard/files/check.py` does this in Python, without SessionGrant's code. For event number *n* in `audit_events`:
+
+- *line* is a JSON list, with no spaces and with `<`, `>` and `&` left as they are, then a newline:
+  `[id, recorded_at, source, actor, kind, grant_id, agent_id, agent_time, agent_seq, simulated, message]`, each value as it is stored.
+- *hash* = SHA-256(`"pacp audit event v1\n"` + the previous event's hash + *line*). The first event has no previous hash.
+- *signature* = Ed25519 over `"pacp audit head v1\n"` + *hash*, with the signing key.
+
+`audit_chain` holds `event_id`, `hash` and `signature`. After a key change, the event `signing_key_replaced` is signed by the new key and
+names the old public key, which verifies the events before it.

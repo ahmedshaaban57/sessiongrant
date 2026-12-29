@@ -8,7 +8,7 @@ const $ = (id) => document.getElementById(id);
 const BRAND = document.body.dataset.brand;
 const S = {
   me: null, session: null, sso: false, info: null, dir: null, grants: null, requests: [], events: [],
-  offset: 0, lastOK: 0, view: "access", filter: "now", src: "controller", evMax: 100, drawer: null, history: [],
+  offset: 0, lastOK: 0, view: "access", filter: "now", src: "controller", evMax: 100, recent: 300, total: 0, drawer: null, history: [],
 };
 const isAdmin = () => !!S.me && S.me.role === "admin";
 
@@ -147,6 +147,9 @@ function simulated(g) {
 const simTag = (g) => simulated(g) ? `<span class="tag">Simulated</span>` : `<span class="tag real">Real</span>`;
 const endedAt = (g) => new Date(g.recorded.revoked_at || g.recorded.expires_at).getTime();
 const canRevoke = (g) => isAdmin() && g.recorded.state === "active" && stateOf(g) !== "refused";
+// Giving the same access again starts from the same person, device and service.
+const againBtn = (g) => S.dir.devices.some((d) => d.Name === g.device && !d.RetiredAt && personById(d.UserID).Email === g.user_email) && (isAdmin() ? g.user_email !== S.me.email : true)
+  ? `<button class="btn sm" data-act="new" data-user="${esc(g.user_email)}" data-device="${esc(g.device)}" data-service="${esc(g.service)}" data-k="again-${esc(g.id)}">${isAdmin() ? "Give again" : "Ask again"}</button>` : "";
 const contactLost = (g) => g.agent_confirmed.agent_health !== "in-contact";
 
 /* ---------- pages ---------- */
@@ -246,8 +249,8 @@ function renderList() {
       <div><b>${esc(g.service)}</b><small>${esc(g.service_addr)}</small></div>
       <div>${chip(k)}<br>${simTag(g)}${live && contactLost(g) ? ` <span class="tag">Gateway out of contact</span>` : ""}</div>
       <div>${time}</div>
-      <div class="acts"><button class="btn sm" data-act="details" data-id="${esc(g.id)}" data-k="det-${esc(g.id)}">Details</button>${canRevoke(g) ? `<button class="btn sm danger" data-act="revoke" data-id="${esc(g.id)}" data-k="rev-${esc(g.id)}">Revoke</button>` : ""}</div></div>`;
-  }).join("") + (rows.length > 200 ? `<div class="empty">Showing the newest 200 of ${rows.length}. Search to find older ones.</div>` : ""));
+      <div class="acts"><button class="btn sm" data-act="details" data-id="${esc(g.id)}" data-k="det-${esc(g.id)}">Details</button>${canRevoke(g) ? `<button class="btn sm danger" data-act="revoke" data-id="${esc(g.id)}" data-k="rev-${esc(g.id)}">Revoke</button>` : ENDED.includes(k) ? againBtn(g) : ""}</div></div>`;
+  }).join("") + (rows.length > 200 ? `<div class="empty">Showing the newest 200 of ${rows.length}. Search to find older ones.</div>` : "") + (S.total > S.grants.length ? `<div class="more"><span class="muted small">Older access is not loaded: ${S.grants.length} of ${S.total}.</span> <button class="btn sm" data-act="allgrants">Load everything</button></div>` : ""));
 }
 
 const nameOf = (email) => (S.dir && S.dir.users.find((u) => u.Email === email) || {}).Name || email;
@@ -256,14 +259,14 @@ function renderRequests() {
   $("reqSub").textContent = isAdmin() ? "Someone needs access and is waiting for your decision. Nobody can approve their own request." : "An administrator approves or refuses. Approved access opens only from the device you chose.";
   $("newRequest").hidden = isAdmin() && !myDevices().length;
   const text = (r) => `<h3><b>${esc(nameOf(r.requester))}</b> wants <b>${esc(r.service)}</b> for <b>${esc(dur(r.duration))}</b></h3><div class="muted small">from ${esc(r.device)}, asked ${when(r.created_at)}</div><q>${esc(r.reason)}</q>`;
-  const wait = S.requests.filter((r) => r.status === "pending"), done = S.requests.filter((r) => r.status !== "pending").reverse();
+  const wait = S.requests.filter((r) => r.status === "pending"), done = S.requests.filter((r) => r.status !== "pending");
   setHTML($("reqWaiting"), wait.length ? wait.map((r) => `<div class="card req">${avatar(nameOf(r.requester))}<div>${text(r)}</div><div class="acts">${!isAdmin() ? `<span class="chip t-warn">${ico("wait")}Waiting for an administrator</span>`
     : r.requester === S.me.email ? `<span class="muted small">This is your own request. Another administrator has to decide.</span>`
     : `<button class="btn" data-act="deny" data-id="${esc(r.id)}">Refuse</button><button class="btn primary" data-act="approve" data-id="${esc(r.id)}">${ico("check")}Approve</button>`}</div></div>`).join("")
     : `<div class="card empty"><b>${isAdmin() ? "No requests waiting" : "Nothing waiting"}</b>${isAdmin() ? "New requests appear here by themselves." : "Need to reach something? Ask for access."}</div>`);
   $("reqDoneCard").hidden = !done.length;
-  setHTML($("reqDone"), done.slice(0, 50).map((r) => `<div class="req">${avatar(nameOf(r.requester))}<div>${text(r)}</div><div><span class="chip ${r.status === "approved" ? "t-ok" : "t-bad"}">${ico(r.status === "approved" ? "check" : "x")}${r.status === "approved" ? "Approved" : "Refused"}</span>
-    <div class="muted small">by ${esc(nameOf(r.decided_by))}, ${when(r.decided_at)}${r.decision_reason ? `<br>${esc(r.decision_reason)}` : ""}</div>${r.grant_id && S.grants.some((g) => g.id === r.grant_id) ? `<button class="btn sm" data-act="details" data-id="${esc(r.grant_id)}">See the access</button>` : ""}</div></div>`).join(""));
+  setHTML($("reqDone"), done.slice(0, 50).map((r) => `<div class="req">${avatar(nameOf(r.requester))}<div>${text(r)}</div><div>${r.status === "expired" ? `<span class="chip t-done">${ico("wait")}Expired</span><div class="muted small">Nobody decided in time. If it is still needed, ask again.</div>` : `<span class="chip ${r.status === "approved" ? "t-ok" : "t-bad"}">${ico(r.status === "approved" ? "check" : "x")}${r.status === "approved" ? "Approved" : "Refused"}</span>
+    <div class="muted small">by ${esc(nameOf(r.decided_by))}, ${when(r.decided_at)}${r.decision_reason ? `<br>${esc(r.decision_reason)}` : ""}</div>`}${r.grant_id && S.grants.some((g) => g.id === r.grant_id) ? `<button class="btn sm" data-act="details" data-id="${esc(r.grant_id)}">See the access</button>` : ""}</div></div>`).join(""));
 }
 
 function renderNetwork() {
@@ -271,9 +274,9 @@ function renderNetwork() {
   $("h-network").textContent = isAdmin() ? "Setup" : "Network";
   const title = (text, what, add) => `<div class="netname"><h2>${text}</h2>${isAdmin() ? `<button class="btn sm" data-act="add-${what}" data-k="add-${what}">${ico("plus")}${add}</button>` : ""}</div>`;
   const svc = (id) => (d.services.find((s) => s.ID === id) || {}).Name || id;
-  setHTML($("network"), `<div class="netname"><h2>Gateways</h2></div><div class="grid3">${d.agents.map((a) => { const h = health[a.health] || ["t-warn", "wait", a.health];
-    return `<div class="card"><div class="who"><span class="av sq h5">${ico("shut")}</span><div><b>${esc(a.Name)}</b><br><span class="chip ${h[0]}">${ico(h[1])}${esc(h[2])}</span></div></div>
-    <dl class="facts"><dt>Blocking</dt><dd>${agentSim(a) ? `<span class="tag">Simulated</span> nothing is really blocked` : `<span class="tag real">Real</span> by the Linux kernel`}</dd><dt>Protects</dt><dd>${esc((a.ServiceIDs || []).map(svc).join(", ") || "nothing yet")}</dd><dt>Last seen</dt><dd>${when(a.LastSeenAt, true)}</dd><dt>WireGuard</dt><dd>${a.WGEndpoint ? esc(a.WGEndpoint) : "address not set yet"}</dd></dl>${isAdmin() ? `<div class="cardacts"><button class="link" data-act="gateway" data-id="${esc(a.ID)}">${a.WGEndpoint ? "Change" : "Set"} the WireGuard address</button></div>` : ""}</div>`; }).join("") || `<div class="card empty">No gateway is registered, so no access can open.</div>`}</div>
+  setHTML($("network"), `${title("Gateways", "gateway", "Add a gateway")}<div class="grid3">${d.agents.map((a) => { const h = health[a.health] || ["t-warn", "wait", a.health];
+    return `<div class="card"><div class="who"><span class="av sq h5">${ico("shut")}</span><div><b>${esc(a.Name)}</b><br><span class="chip ${h[0]}">${ico(h[1])}${esc(h[2])}</span></div></div>${a.problem ? `<div class="alert bad gwbad"><b>Problem reported ${when(a.problem.at, true)}</b><br>${esc(a.problem.detail)}</div>` : ""}
+    <dl class="facts"><dt>Blocking</dt><dd>${a.health === "never-synced" ? "not known yet" : agentSim(a) ? `<span class="tag">Simulated</span> nothing is really blocked` : `<span class="tag real">Real</span> by the Linux kernel`}</dd><dt>Protects</dt><dd>${esc((a.ServiceIDs || []).map(svc).join(", ") || "nothing yet")}</dd><dt>Last seen</dt><dd>${when(a.LastSeenAt, true)}</dd><dt>WireGuard</dt><dd>${a.WGEndpoint ? esc(a.WGEndpoint) : "address not set yet"}</dd></dl>${isAdmin() ? `<div class="cardacts"><button class="link" data-act="gateway" data-id="${esc(a.ID)}">${a.WGEndpoint ? "Change" : "Set"} the WireGuard address</button><button class="link" data-act="gwfile" data-id="${esc(a.ID)}">New gateway file</button></div>` : ""}</div>`; }).join("") || `<div class="card empty">No gateway is registered, so no access can open.</div>`}</div>
     ${title("Services", "service", "Add a service")}<div class="grid3">${d.services.map((s) => `<div class="card"><div class="who">${svcIcon(s.Name)}<div><b>${esc(s.Name)}</b><br><span class="muted small">${esc(s.Address)}</span></div></div>
     <dl class="facts"><dt>If the gateway goes offline</dt><dd>${s.MaxOffline ? `<b>Strict:</b> closes after ${left(s.MaxOffline / 1e6)}` : "<b>Best effort:</b> open access runs until its time is up"}</dd></dl>${isAdmin() ? `<div class="cardacts"><button class="link" data-act="mode" data-id="${esc(s.ID)}">Change the offline rule</button></div>` : ""}</div>`).join("") || `<div class="card empty">No services yet.</div>`}</div>
     ${isAdmin() ? title("People", "person", "Add a person") + `<div class="grid3">${d.users.map((u) => `<div class="card"><div class="who">${avatar(u.Name)}<div><b>${esc(u.Name)}</b><br><span class="muted small">${esc(u.Email)}</span></div></div>
@@ -298,10 +301,10 @@ function renderActivity() {
   const agent = S.src === "agent", q = $("aq").value.trim().toLowerCase();
   $("actSub").textContent = agent ? "What the gateways reported back, with the time on their own clock." : "Every decision and sign-in this server recorded. An entry here does not prove that the gateway acted on it.";
   document.querySelectorAll("#srcSeg button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.src === S.src)));
-  const all = S.events.filter((e) => !q || [e.Kind, words(e.Kind), e.Actor, e.Message, e.GrantID].join(" ").toLowerCase().includes(q)).reverse();
+  const all = [...S.events].reverse(); // the server did the searching
   setHTML($("activity"), all.length ? all.slice(0, S.evMax).map((e) => { const [c, i] = evLook(e.Kind, agent);
     return `<div class="ev"><span class="dot ${c}">${ico(i)}</span><div class="num">${when(agent ? e.AgentTime || e.RecordedAt : e.RecordedAt, true)}</div><div><b>${esc(words(e.Kind))}</b><small>${esc(nameOf(e.Actor))}</small>${agent ? `<span class="tag ${e.Simulated ? "" : "real"}">${e.Simulated ? "Simulated" : "Real"}</span>` : ""}</div>
-      <div><p>${localize(e.Message)}</p>${S.grants.some((g) => g.id === e.GrantID) ? `<button class="link" data-act="details" data-id="${esc(e.GrantID)}">See the access</button>` : ""}</div></div>`; }).join("") + (all.length > S.evMax ? `<div class="more"><button class="btn" data-act="more">Show older entries</button></div>` : "")
+      <div><p>${localize(e.Message)}</p>${S.grants.some((g) => g.id === e.GrantID) ? `<button class="link" data-act="details" data-id="${esc(e.GrantID)}">See the access</button>` : ""}</div></div>`; }).join("") + (all.length >= S.evMax ? `<div class="more"><button class="btn" data-act="more">Show older entries</button></div>` : "")
     : `<div class="empty"><b>${q ? "Nothing matches your search" : agent ? "No gateway reports yet" : "Nothing recorded yet"}</b></div>`);
 }
 
@@ -375,6 +378,7 @@ $("dlg").addEventListener("submit", async (ev) => {
   catch (e) { $("dlgErr").textContent = e.message; $("dlgErr").hidden = false; $("dlgErr").scrollIntoView({ block: "nearest" }); }
   finally { if ($("dlgOK")) $("dlgOK").disabled = false; }
 });
+$("dlg").addEventListener("input", () => { if ($("dlgErr")) $("dlgErr").hidden = true; }); // the message was about the old text
 $("dlg").addEventListener("cancel", (ev) => { if ($("dlg").dataset.keep) ev.preventDefault(); }); // Escape must not lose a token
 
 const REASONS = ["Work finished early", "Given by mistake", "Device lost or stolen"];
@@ -430,12 +434,13 @@ function showSecret(title, text, values) {
 function downloadButton(file, text) {
   const b = document.createElement("button");
   b.type = "button"; b.className = "btn wide"; b.id = "wgDownload"; b.textContent = "Download " + file.filename;
-  b.onclick = () => {
-    const a = document.createElement("a"), url = URL.createObjectURL(new Blob([text], { type: "application/octet-stream" }));
-    a.href = url; a.download = file.filename; a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
+  b.onclick = () => save(file.filename, new Blob([text], { type: "application/octet-stream" }));
   $("dlgErr").before(b);
+}
+function save(name, blob) {
+  const a = document.createElement("a"), url = URL.createObjectURL(blob);
+  a.href = url; a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 async function wgFile(id) {
   try {
@@ -444,6 +449,29 @@ async function wgFile(id) {
       <pre class="conf">${esc(f.config)}</pre><p class="muted small">If a service is added later, use a new file. The file opens nothing by itself: the gateway still blocks everything without access.</p>`, "Done", "primary", async () => {});
     downloadButton(f, f.config);
   } catch (e) { toast("t-bad", "bad", /no gateway with services/.test(e.message) ? "No file yet. An administrator must first set the gateway's WireGuard address in Setup." : e.message); }
+}
+const GW_SETUP = (f, away) => `<p>Put the file on the gateway machine, next to pacp, and run:</p><pre class="conf">pacp agent -gateway ${esc(f)}</pre><p>Or, on Linux with systemd:</p><pre class="conf">sudo packaging/systemd/install.sh --gateway ${esc(f)} --wireguard</pre>${away ? "" : `<p><b>The address in this file works only on this computer.</b> For a gateway on another machine, start the server so that others can reach it (<code>-addr 0.0.0.0:8443</code>), open this page at the server's real address, and make the file again.</p>`}`;
+function gatewayFileReady(title, r) {
+  dialog(title, `<p>This file is the gateway's identity. Whoever has it can pretend to be this gateway, so move it privately and delete other copies.</p>${GW_SETUP(r.filename, !r.only_this_computer)}
+    <div class="alert info">Download it now. It is not stored and cannot be shown again.</div>`, "I have saved it", "primary", async () => {});
+  $("dlg").querySelectorAll("[data-act=closedlg]").forEach((b) => b.remove());
+  $("dlg").dataset.keep = "1";
+  downloadButton(r, JSON.stringify(r.file, null, 2) + "\n");
+}
+function addGateway() {
+  dialog("Add a gateway", `<p>A gateway is a machine that stands in front of your services and opens or closes the way to them. You get one file to put on it.</p>
+    <label class="field">Gateway name<input name="name" required maxlength="63" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]*" title="Letters, digits, dots, dashes and underscores, no spaces" placeholder="plant-2" autocomplete="off"></label>`, "Add", "primary", async (f) => {
+    const r = await api("/api/agents", { name: f.get("name") });
+    await refresh();
+    return () => gatewayFileReady(`${esc(r.file.agent_name)} was added`, r);
+  });
+}
+function newGatewayFile(id) {
+  const a = S.dir.agents.find((x) => x.ID === id);
+  dialog("Make a new gateway file?", `<p>The file that <b>${esc(a.Name)}</b> uses now stops working at once. Until the new file is on it, the gateway cannot reach this server: open access runs until its time is up, and a revocation is not applied.</p>`, "Make a new file", "danger solid", async () => {
+    const r = await api(`/api/agents/${encodeURIComponent(id)}/file`, {});
+    return () => gatewayFileReady("New gateway file", r);
+  });
 }
 function gatewayAddress(id) {
   const a = S.dir.agents.find((x) => x.ID === id);
@@ -604,16 +632,23 @@ function render() {
   document.title = (n ? `(${n}) ` : "") + BRAND;
   tick();
 }
+const auditURL = (path, limit) => `${path}?source=${S.src}&limit=${limit}&q=${encodeURIComponent($("aq").value.trim())}`;
+// The file needs the sign-in headers, so a plain link cannot fetch it.
+async function downloadLog() {
+  const res = await fetch("/api/audit.csv", { credentials: "same-origin", headers: authHeaders() });
+  if (!res.ok) return toast("t-bad", "bad", "The log could not be downloaded.");
+  save((res.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/)?.[1] || "activity.csv", await res.blob());
+}
 async function refresh() {
   try {
-    const [g, r, d, ev] = await Promise.all([api("/api/grants"), api("/api/requests"), api("/api/directory"), S.view === "activity" && isAdmin() ? api("/api/audit?source=" + S.src) : null, S.drawer ? loadHistory() : null]);
+    const [g, r, d, ev] = await Promise.all([api("/api/grants?recent=" + S.recent), api("/api/requests"), api("/api/directory"), S.view === "activity" && isAdmin() ? api(auditURL("/api/audit", S.evMax)) : null, S.drawer ? loadHistory() : null]);
     S.offset = new Date(g.controller_time) - Date.now();
     S.dir = d;
     if (S.grants) {
       announce(S.grants, g.grants);
       if (isAdmin()) r.requests.filter((x) => x.status === "pending" && !S.requests.some((o) => o.id === x.id)).forEach((x) => toast("t-info", "ask", `${nameOf(x.requester)} asks for ${x.service}.`));
     }
-    S.grants = g.grants; S.requests = r.requests;
+    S.total = g.total ?? g.grants.length; S.grants = g.grants; S.requests = r.requests;
     if (ev) S.events = ev.events;
     S.lastOK = Date.now();
     $("lost").hidden = true; document.body.classList.remove("stale");
@@ -706,7 +741,11 @@ document.addEventListener("click", (ev) => {
   else if (act === "mode") changeRule(id);
   else if (act === "gateway") gatewayAddress(id);
   else if (act === "wgfile") wgFile(id);
-  else if (act === "more") { S.evMax += 200; render(); }
+  else if (act === "add-gateway") addGateway();
+  else if (act === "gwfile") newGatewayFile(id);
+  else if (act === "csv") downloadLog();
+  else if (act === "allgrants") { S.recent = 1e9; refresh(); }
+  else if (act === "more") { S.evMax += 200; refresh(); }
   else if (act === "close") $("drawer").close();
   else if (act === "closedlg") $("dlg").close();
   else if (act === "signout") signOut();
@@ -714,7 +753,8 @@ document.addEventListener("click", (ev) => {
 });
 $("drawer").addEventListener("close", () => { S.drawer = null; });
 $("q").addEventListener("input", () => { renderList(); tick(); });
-$("aq").addEventListener("input", renderActivity);
+let typing = 0;
+$("aq").addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(() => { S.evMax = 100; refresh(); }, 250); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden && S.me) loop(); });
 new ResizeObserver(() => { if (S.grants && S.view === "access") drawWires(); }).observe($("map"));
 setInterval(tick, 1000);

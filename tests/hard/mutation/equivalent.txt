@@ -1,0 +1,27 @@
+# changed line  ## why the program does the same
+if d <= 0 {  ## absolute value: 0 and -0 are equal
+if len(r.Detail) >= maxDetail {  ## cutting a text of exactly the limit at the limit changes nothing
+if a.grants[id] != nil || now.Sub(s.ExpiresAt) <= keepEnded {  ## an explanation is forgotten at the exact instant or a tick later
+if ttl < 0 {  ## a rule with no time left is refused by the backend or ends at the same instant
+if hello.LastReportSeq >= a.seq-int64(len(a.outbox)) {  ## equal means the numbering already fits; aligning again gives the same numbers
+for round := 0; round <= maxRounds; round++ {  ## only a limit on how many batches go in one sync; the rest goes in the next
+if a.restoreKnown {  ## before the first contact nothing is held, so clearing it changes nothing
+if a.cfg.SkewTolerance >= 0 {  ## a tolerance of 0 is replaced by the default when the agent starts
+changed := a.lastSkew == nil || (bad && absDur(skew-*a.lastSkew) >= a.cfg.SkewTolerance)  ## a warning repeated at exactly one tolerance more, or a second later
+if life := sg.Spec.ExpiresAt.Sub(sg.Spec.IssuedAt); life <= remaining {  ## takes the smaller of two equal values
+if deadline <= g.deadlineMono { // deadlines only ever shrink  ## sets the same value again
+if remaining < 0 || !a.clk.Now().Before(sg.Spec.ExpiresAt) {  ## with exactly 0 left the next check (no time left) refuses it
+return false, 0  ## a grant is only held after a contact, so this line is a second safety net
+sort.Slice(st.Grants, func(i, j int) bool { return st.Grants[i].GrantID <= st.Grants[j].GrantID })  ## no two grants have the same ID
+if a.Compare(high) >= 0 {  ## takes the larger of two equal addresses
+if err != nil && !c.cfg.TunnelPrefix.Contains(a) {  ## an address that cannot be read is the zero address, which is never higher
+if !g.IssuedAt.After(c.keySince) || (g.Revocation != nil || !c.Now().Before(g.ExpiresAt)) {  ## signing the same text again with the same key gives the same signature
+return nil, true, err  ## the caller looks at the error first
+if !listed && i >= 0 {  ## a backup without its database is refused a few lines later in any case
+if !g.IssuedAt.After(c.keySince) && (g.Revocation != nil || !c.Now().After(g.ExpiresAt)) {  ## replacing the key revokes every open grant, so an older grant is always over
+return true, err  ## the caller looks at the error first
+return nil, true, fmt.Errorf("controller: the signing key in %s belongs to another database", path)  ## the caller looks at the error first
+return nil, true, fmt.Errorf("controller: erase the signing key from the database: %w", err)  ## the caller looks at the error first
+return nil, true, fmt.Errorf("controller: the signing key file %s is missing; put it back (from a backup, for example). A new key is not made, because every gateway would refuse it", path)  ## the caller looks at the error first
+if g.MaxOffline > 0 && s.Agent.LastSeenAt != nil && g.MaxOffline <= g.ExpiresAt.Sub(*s.Agent.LastSeenAt) {  ## picks the earlier of two equal times
+if a.expired[id].unsure {  ## only the wording of the explanation

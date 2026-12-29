@@ -4,9 +4,11 @@ package enforce_test
 
 import (
 	"context"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -40,6 +42,11 @@ func inThrowawayNetns(t *testing.T) bool {
 	}
 	if _, err := os.Stat("/dev/net/tun"); err != nil {
 		t.Skip("no /dev/net/tun")
+	}
+	// The product talks to the kernel itself; only these tests use nft, to
+	// look at the rules with a tool that is not ours.
+	if _, err := exec.LookPath("nft"); err != nil {
+		t.Skip("nft(8) not found: install the nftables package to run this test")
 	}
 	if err := exec.Command(unshare, "-n", "-m", "true").Run(); err != nil {
 		t.Skipf("cannot create namespaces here: %v", err)
@@ -675,5 +682,237 @@ func TestServiceGuardSavesUnchangedList(t *testing.T) {
 	}
 	if services[0] != scada {
 		t.Fatal("saving must not reorder the caller's list")
+	}
+}
+
+func nftCmd(t *testing.T, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("nft", args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("nft %v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+// TestVerifyPutsBackRulesRemovedByOtherSoftware: restarting nftables.service
+// on many systems runs "flush ruleset", which deletes this backend's table and
+// with it every limit on tunnel traffic.
+func TestVerifyPutsBackRulesRemovedByOtherSoftware(t *testing.T) {
+	if !inThrowawayNetns(t) {
+		return
+	}
+	r := newRig(t)
+	ctx := context.Background()
+	g := enforce.Rule{GrantID: "g", DeviceKey: r.laptop, TunnelIP: laptopIP, ServiceID: "hist", ServiceAddr: historian, TTL: time.Hour}
+	if err := r.wg.Apply(ctx, g); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.wg.GuardServices([]string{historian, scada}); err != nil {
+		t.Fatal(err)
+	}
+	if !r.try(t, "laptop", historian, 20*time.Second).Connected {
+		t.Fatal("granted laptop must connect")
+	}
+	if rep, err := r.wg.Verify(); rep != "" || err != nil {
+		t.Fatalf("nothing changed, yet Verify said %q, %v", rep, err)
+	}
+	for _, c := range []struct {
+		name string
+		do   []string
+		want string
+	}{
+		{"flush ruleset", []string{"flush", "ruleset"}, "was removed"},
+		{"flush one chain", []string{"flush", "chain", "inet", "pacp", "forward"}, "were changed"},
+		{"accept rule in front", []string{"insert", "rule", "inet", "pacp", "input", "accept"}, "were changed"},
+	} {
+		nftCmd(t, c.do...)
+		if !r.try(t, "laptop", scada, 5*time.Second).Connected && c.name == "flush ruleset" {
+			t.Fatal("the fixture does not show the hole this test is about")
+		}
+		rep, err := r.wg.Verify()
+		if err != nil || !strings.Contains(rep, c.want) {
+			t.Fatalf("%s: Verify said %q, %v", c.name, rep, err)
+		}
+		if r.try(t, "laptop", scada, 2*time.Second).Connected {
+			t.Fatalf("%s: scada reachable without a grant after the repair", c.name)
+		}
+		if !r.try(t, "laptop", historian, 10*time.Second).Connected {
+			t.Fatalf("%s: the granted service must work after the repair", c.name)
+		}
+		if set := nftCmd(t, "list", "set", "inet", "pacp", "fronted"); !strings.Contains(set, "10.20.0.30 . 8443") {
+			t.Fatalf("%s: guard list lost: %s", c.name, set)
+		}
+		if set := nftCmd(t, "list", "set", "inet", "pacp", "grants"); !strings.Contains(set, "expires 59m") {
+			t.Fatalf("%s: the grant must keep its deadline: %s", c.name, set)
+		}
+		if rep, err := r.wg.Verify(); rep != "" || err != nil {
+			t.Fatalf("%s: second Verify said %q, %v", c.name, rep, err)
+		}
+	}
+	// A revocation while the table is missing is not confirmed.
+	nftCmd(t, "flush", "ruleset")
+	if err := r.wg.Remove(ctx, "g"); err == nil {
+		t.Fatal("a removal while the table is gone must not be confirmed: nothing filters the tunnel")
+	}
+	if _, err := r.wg.Verify(); err != nil {
+		t.Fatal(err)
+	}
+	if set := nftCmd(t, "list", "set", "inet", "pacp", "grants"); strings.Contains(set, "elements") {
+		t.Fatalf("the repair gave back a grant that was being removed: %s", set)
+	}
+	if err := r.wg.Remove(ctx, "g"); err != nil {
+		t.Fatal(err)
+	}
+	if present, _ := peerAllowedIPs(t, r.laptop); present {
+		t.Fatal("the retried removal must also remove the peer")
+	}
+}
+
+// TestVerifyPutsBackMissingPeer: a WireGuard interface that is taken down and
+// up again loses its peers.
+func TestVerifyPutsBackMissingPeer(t *testing.T) {
+	if !inThrowawayNetns(t) {
+		return
+	}
+	r := newRig(t)
+	g := enforce.Rule{GrantID: "g", DeviceKey: r.laptop, TunnelIP: laptopIP, ServiceID: "hist", ServiceAddr: historian, TTL: time.Hour}
+	if err := r.wg.Apply(context.Background(), g); err != nil {
+		t.Fatal(err)
+	}
+	c, err := wgctrl.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if err := c.ConfigureDevice("pacpwg0", wgtypes.Config{ReplacePeers: true}); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := r.wg.Verify(); err != nil || !strings.Contains(rep, "1 device(s)") {
+		t.Fatalf("Verify said %q, %v", rep, err)
+	}
+	if present, n := peerAllowedIPs(t, r.laptop); !present || n != 1 {
+		t.Fatalf("peer not restored: present=%v allowed-ips=%d", present, n)
+	}
+}
+
+// lan adds a second network namespace joined to this one by a veth pair, as an
+// ordinary machine on the gateway's local network, and returns a function that
+// tries a TCP connection from there.
+func lan(t *testing.T) func(addr string) bool {
+	t.Helper()
+	if _, err := exec.LookPath("ip"); err != nil {
+		t.Skip("ip(8) not found")
+	}
+	sh := func(c string) {
+		if out, err := exec.Command("sh", "-c", c).CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", c, err, out)
+		}
+	}
+	peer := exec.Command("unshare", "-n", "sleep", "300")
+	if err := peer.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { peer.Process.Kill(); peer.Wait() })
+	pid := strconv.Itoa(peer.Process.Pid)
+	time.Sleep(300 * time.Millisecond) // let unshare(1) enter its namespace
+	sh("ip link add lan0 type veth peer name eth0 netns " + pid)
+	sh("ip addr add 192.168.77.1/24 dev lan0 && ip link set lan0 up && ip link set lo up")
+	in := "nsenter -t " + pid + " -n "
+	sh(in + "ip addr add 192.168.77.2/24 dev eth0 && " + in + "ip link set eth0 up && " + in + "ip route add default via 192.168.77.1")
+	return func(addr string) bool {
+		host, port, _ := strings.Cut(addr, ":")
+		return exec.Command("sh", "-c", in+"timeout 2 bash -c 'exec 3<>/dev/tcp/"+host+"/"+port+"'").Run() == nil
+	}
+}
+
+// TestServiceOnTheGatewayItselfIsTunnelOnly: a fronted service that runs on
+// the gateway machine must not be reachable from its ordinary network.
+func TestServiceOnTheGatewayItselfIsTunnelOnly(t *testing.T) {
+	if !inThrowawayNetns(t) {
+		return
+	}
+	r := newRig(t)
+	reach := lan(t)
+	if !reach(historian) {
+		t.Fatal("before the guard the LAN machine must reach the service, or this test proves nothing")
+	}
+	if err := r.wg.GuardServices([]string{historian}); err != nil {
+		t.Fatal(err)
+	}
+	if reach(historian) {
+		t.Fatal("LAN machine reached a guarded service on the gateway without the tunnel")
+	}
+	if !reach(scada) {
+		t.Fatal("a service that is not on the list must stay reachable")
+	}
+	conn, err := net.DialTimeout("tcp", historian, 2*time.Second)
+	if err != nil {
+		t.Fatalf("the gateway machine must still reach its own service: %v", err)
+	}
+	conn.Close()
+	g := enforce.Rule{GrantID: "g", DeviceKey: r.laptop, TunnelIP: laptopIP, ServiceID: "hist", ServiceAddr: historian, TTL: time.Hour}
+	if err := r.wg.Apply(context.Background(), g); err != nil {
+		t.Fatal(err)
+	}
+	if !r.try(t, "laptop", historian, 20*time.Second).Connected {
+		t.Fatal("the granted device must reach it through the tunnel")
+	}
+}
+
+// TestInstallGuard: the boot-time guard works without the WireGuard interface,
+// from the saved list or the gateway file's list, and never touches a table
+// that is already there.
+func TestInstallGuard(t *testing.T) {
+	if !inThrowawayNetns(t) {
+		return
+	}
+	state := t.TempDir() + "/fronted.json"
+	cfg := enforce.WireGuardConfig{Interface: "notyet0", StateFile: state, Services: []string{historian}}
+	if n, done, err := enforce.InstallGuard(cfg); err != nil || !done || n != 1 {
+		t.Fatalf("from the gateway file: %d %v %v", n, done, err)
+	}
+	if set := nftCmd(t, "list", "set", "inet", "pacp", "fronted"); !strings.Contains(set, "10.20.0.15 . 443") {
+		t.Fatal(set)
+	}
+	if _, done, err := enforce.InstallGuard(cfg); err != nil || done {
+		t.Fatalf("a table that is there must be left alone: %v %v", done, err)
+	}
+	nftCmd(t, "flush", "ruleset")
+	os.WriteFile(state, []byte(`["10.20.0.30:8443"]`), 0o600)
+	if n, done, err := enforce.InstallGuard(cfg); err != nil || !done || n != 1 {
+		t.Fatalf("from the saved list: %d %v %v", n, done, err)
+	}
+	if set := nftCmd(t, "list", "set", "inet", "pacp", "fronted"); !strings.Contains(set, "10.20.0.30 . 8443") || strings.Contains(set, "10.20.0.15") {
+		t.Fatal("the saved list is newer than the gateway file's: " + set)
+	}
+	nftCmd(t, "flush", "ruleset")
+	os.WriteFile(state, []byte(`["10.20`), 0o600)
+	if _, _, err := enforce.InstallGuard(cfg); err == nil {
+		t.Fatal("a damaged list must be an error, not an empty guard")
+	}
+}
+
+// TestGuardHoldsManyServices: more elements than fit one netlink message.
+func TestGuardHoldsManyServices(t *testing.T) {
+	if !inThrowawayNetns(t) {
+		return
+	}
+	r := newRig(t)
+	var l []string
+	for i := range 5000 {
+		l = append(l, "10.21."+strconv.Itoa(i/250)+"."+strconv.Itoa(i%250+1)+":443")
+	}
+	if err := r.wg.GuardServices(l); err != nil {
+		t.Fatal(err)
+	}
+	nftCmd(t, "flush", "ruleset")
+	if _, err := r.wg.Verify(); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(nftCmd(t, "list", "set", "inet", "pacp", "fronted"), " . 443"); n != len(l) {
+		t.Fatalf("%d of %d services guarded", n, len(l))
+	}
+	if err := r.wg.GuardServices(nil); err != nil {
+		t.Fatal(err)
 	}
 }

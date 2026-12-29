@@ -4,9 +4,10 @@ It drives the real page in Chrome against a running `pacp up` with a fresh data
 folder, and compares what the page says with the agent's own probe API.
 
 usage: console_check.py CONTROLLER_URL AGENT_URL SEED_JSON SCREENSHOT_DIR
-Needs Playwright for Python (test only) and Chrome (CHROME, default /usr/bin/google-chrome).
+Needs Playwright for Python (test only), Chrome (CHROME, default /usr/bin/google-chrome)
+and the pacp program (PACP, default bin/pacp).
 """
-import json, os, sys, urllib.request
+import csv, json, os, subprocess, sys, urllib.request
 
 from playwright.sync_api import sync_playwright
 
@@ -161,7 +162,10 @@ with sync_playwright() as pw:
         check(f"{v} page has content", len(a.inner_text(f"#v-{v}")) > 150)
     a.click("#nav a[href='#/activity']"); a.click("[data-src=agent]"); a.wait_for_selector("#activity .tag")
     check("gateway log entries are labelled simulated", "Simulated" in a.inner_text("#activity"))
-    a.click("#nav a[href='#/access']"); a.click("[data-act=theme]"); shot(a, "access-dark", 1000)
+    a.click("#nav a[href='#/access']"); a.click("[data-act=theme]"); shot(a, "access-dark", 1000); a.click("[data-act=theme]")
+    a.click("#nav a[href='#/guide']")
+    sizes = a.evaluate("[...document.querySelectorAll('.jstep')].map((e) => [Math.round(e.getBoundingClientRect().height), getComputedStyle(e).fontSize].join())")
+    check("the three steps in the guide look alike", len(sizes) == 3 and len(set(sizes)) == 1, sizes)
     m = page(ADMIN, 390, 844)
     check("no sideways scrolling on a phone", m.evaluate("document.documentElement.scrollWidth") <= 390)
     shot(m, "access-phone")
@@ -221,6 +225,53 @@ with sync_playwright() as pw:
     a.click("#nav a[href='#/access']"); a.click("#seg [data-act=f-ended]")
     check("and closes their access, confirmed", row(a, "wiki", "Revoked and confirmed"))
     check("and the gateway indeed blocks the device", ask() == "DENY")
+
+    print("== a second gateway, the log, giving again")
+    a.click("#nav a[href='#/network']"); a.click("[data-act=add-gateway]"); a.fill("#dlg [name=name]", "gw-plant-1"); a.click("#dlgOK")
+    a.wait_for_selector("#dlgErr:not([hidden])")
+    check("a gateway name that is taken is refused", "already exists" in a.inner_text("#dlgErr"), a.inner_text("#dlgErr"))
+    a.fill("#dlg [name=name]", "gw-plant-2"); check("typing takes the old message away", a.locator("#dlgErr").is_hidden()); shot(a, "add-gateway"); a.click("#dlgOK"); a.wait_for_selector("#wgDownload")
+    check("the page says that this address works only on this computer", "only on this computer" in a.inner_text("#dlg"), a.inner_text("#dlg"))
+    with a.expect_download() as dl:
+        a.click("#wgDownload")
+    gwfile = dl.value.path()
+    gw = json.load(open(gwfile))
+    check("the gateway file holds nothing about people or devices", sorted(gw) == ["agent_id", "agent_name", "agent_token", "controller_cert_pem", "controller_pubkey", "controller_url", "services"], sorted(gw))
+    shot(a, "gateway-file"); a.click("#dlgOK"); a.wait_for_selector("#dlg", state="hidden")
+    card = a.locator("#network .card", has_text="gw-plant-2").first
+    check("until it runs it is Never connected, and its blocking is not known", "Never connected" in card.inner_text() and "not known yet" in card.inner_text(), card.inner_text())
+    second = subprocess.Popen([os.environ.get("PACP", "bin/pacp"), "agent", "-gateway", gwfile, "-listen", "127.0.0.1:18099", "-sync", "1s"], stderr=subprocess.DEVNULL)
+    try:
+        a.locator("#network .card", has_text="gw-plant-2").filter(has_text="In contact").first.wait_for(timeout=15000)
+        check("started with that file it is In contact", True)
+        a.click("[data-act=add-service]"); a.fill("#dlg [name=name]", "printer"); a.fill("#dlg [name=address]", "10.30.0.9:631")
+        a.locator("#dlg .opt", has_text="gw-plant-2").click(); a.click("#dlgOK"); a.wait_for_selector("#dlg", state="hidden")
+        a.click("#nav a[href='#/access']"); a.click("#seg [data-act=f-now]")
+        fill_access(a, "sam-maint-laptop", "printer", "1h", "WO-4600 label printer"); a.click("#dlgOK")
+        check("a service behind the second gateway opens, confirmed", row(a, "printer", "Active"))
+        a.click("#nav a[href='#/network']"); a.locator("#network .card", has_text="gw-plant-2").locator("[data-act=gwfile]").click()
+        a.click("#dlgOK"); a.wait_for_selector("#wgDownload"); a.click("#dlgOK"); a.wait_for_selector("#dlg", state="hidden")
+        try:
+            a.locator("#network .card", has_text="gw-plant-2").filter(has_text="Out of contact").first.wait_for(timeout=45000); out = True
+        except Exception:
+            out = False
+        check("a new file stops the old one", out)
+    finally:
+        second.terminate(); second.wait()
+    a.click("#nav a[href='#/activity']"); a.click("[data-src=controller]"); a.fill("#aq", "gw-plant-2"); a.wait_for_timeout(1200)
+    text = a.inner_text("#activity")
+    check("searching the log finds the entry and only that", "Gateway added" in text and "WO-4471" not in text, text[:300])
+    a.fill("#aq", "")
+    with a.expect_download() as dl:
+        a.click("[data-act=csv]")
+    lines = list(csv.reader(open(dl.value.path(), encoding="utf-8-sig", newline="")))
+    total = a.evaluate("async () => (await api('/api/audit')).events.length")
+    check("the CSV has the whole log", lines[0][0] == "id" and abs(len(lines) - 1 - total) <= 2 and any("WO-4471" in x[-1] for x in lines), (len(lines), total))
+    a.click("#nav a[href='#/access']"); a.click("#seg [data-act=f-ended]")
+    a.locator("#list .row", has_text="sam-phone").locator("[data-act=new]").first.click()
+    check("Give again starts from the same person, device and service", a.is_checked("#dlg input[name=device][value=sam-phone]") and a.is_checked("#dlg input[name=service][value=scada-hmi]"))
+    a.click("[data-act=closedlg] >> nth=0")
+    check("no Give again for a retired device", a.locator("#list .row", has_text="nour-laptop").locator("[data-act=new]").count() == 0)
 
     print("== server gone")
     a.route("**/api/**", lambda r: r.abort())

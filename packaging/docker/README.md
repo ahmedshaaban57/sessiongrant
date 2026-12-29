@@ -31,6 +31,7 @@ What runs:
   `seed.json`), which is why the certificate includes the name `controller`.
 - Single image, two roles: `docker run pacp:local controller` or `... agent`;
   any other word goes straight to the pacp binary (`docker run --rm pacp:local version`).
+- To start with your own data instead of the samples, set `PACP_ADMIN_EMAIL` and `PACP_ADMIN_NAME` on the controller before the first start.
 - Settings (environment variables): `PACP_ADDR`, `PACP_URL`, `PACP_TLS_HOSTS`
   (controller, first start only for the last two), `PACP_SEED`,
   `PACP_AGENT_LISTEN`, `PACP_BACKEND` (agent). See `entrypoint.sh`.

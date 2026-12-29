@@ -183,8 +183,8 @@ CREATE TABLE IF NOT EXISTS oidc_login_states (
 // reported and the audit log are append-only for the same reason: the
 // console's "recorded vs confirmed" view is only as honest as these rows.
 // SQLite refuses any UPDATE or DELETE on them (an attacker with write access
-// to the file can still drop the triggers; this stops bugs and casual edits,
-// it is not tamper evidence).
+// to the file can still drop the triggers; auditchain.go makes a change to the
+// audit log visible afterwards).
 const schemaAfterMigrate = `
 CREATE UNIQUE INDEX IF NOT EXISTS devices_tunnel_ip ON devices(tunnel_ip) WHERE tunnel_ip IS NOT NULL;
 CREATE TRIGGER IF NOT EXISTS devices_never_deleted BEFORE DELETE ON devices
@@ -193,6 +193,13 @@ CREATE TRIGGER IF NOT EXISTS devices_tunnel_ip_immutable BEFORE UPDATE OF tunnel
 WHEN OLD.tunnel_ip IS NOT NULL AND NEW.tunnel_ip IS NOT OLD.tunnel_ip
 BEGIN SELECT RAISE(ABORT, 'a device tunnel address is assigned once and never changed'); END;
 CREATE INDEX IF NOT EXISTS reports_grant ON enforcement_reports(grant_id);
+CREATE INDEX IF NOT EXISTS reports_problem ON enforcement_reports(agent_id,seq) WHERE kind='problem';
+CREATE TRIGGER IF NOT EXISTS grants_open AFTER INSERT ON grants
+BEGIN INSERT INTO open_grants(grant_id) VALUES(NEW.id); END;
+CREATE TRIGGER IF NOT EXISTS audit_chain_append_only_update BEFORE UPDATE ON audit_chain
+BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS audit_chain_append_only_delete BEFORE DELETE ON audit_chain
+BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS grants_append_only_update BEFORE UPDATE ON grants
 BEGIN SELECT RAISE(ABORT, 'a grant is never edited or deleted: revocation is a separate row'); END;
 CREATE TRIGGER IF NOT EXISTS grants_append_only_delete BEFORE DELETE ON grants
@@ -220,17 +227,26 @@ BEGIN SELECT RAISE(ABORT, 'access requests are never deleted'); END;
 type Store struct {
 	db   *sql.DB
 	path string
+	// auditSign signs audit events; nil until SetAuditSigner.
+	auditSign func([]byte) []byte
 }
 
 // Open opens (creating if needed) the database at path and applies the schema.
 func Open(path string) (*Store, error) {
-	dsn := "file:" + path + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+	// Transactions take the write lock when they begin: a command run on the
+	// server while the controller is running then waits its turn instead of
+	// failing half way, and the audit chain never forks.
+	dsn := "file:" + path + "?_txlock=immediate&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // SQLite: serialise writers, keeps transactions simple
 	if _, err := db.Exec(schema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("apply schema: %w", err)
+	}
+	if _, err := db.Exec(auditSchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
@@ -274,7 +290,23 @@ func migrate(db *sql.DB) error {
 			}
 		}
 	}
-	return nil
+	// open_grants lists the grants that agents still have to hear about, so a
+	// sync does not read every grant ever given. A database without it gets
+	// every grant; the first syncs take out the finished ones.
+	var have bool
+	if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='open_grants')`).Scan(&have); err != nil || have {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`CREATE TABLE open_grants (grant_id TEXT PRIMARY KEY REFERENCES grants(id)) WITHOUT ROWID;
+		INSERT INTO open_grants SELECT id FROM grants`); err != nil {
+		return fmt.Errorf("add open_grants: %w", err)
+	}
+	return tx.Commit()
 }
 
 // Close closes the database.
@@ -561,16 +593,24 @@ func (s *Store) InsertAgent(ctx context.Context, a Agent) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO agents(id,name,backend,created_at) VALUES(?,?,?,?)`,
+	if err := (&Tx{tx: tx, s: s}).InsertAgent(ctx, a); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// InsertAgent inserts an agent and the services it fronts.
+func (t *Tx) InsertAgent(ctx context.Context, a Agent) error {
+	if _, err := t.tx.ExecContext(ctx, `INSERT INTO agents(id,name,backend,created_at) VALUES(?,?,?,?)`,
 		a.ID, a.Name, a.Backend, ts(a.CreatedAt)); err != nil {
 		return err
 	}
 	for _, sid := range a.ServiceIDs {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO agent_services(agent_id,service_id) VALUES(?,?)`, a.ID, sid); err != nil {
+		if _, err := t.tx.ExecContext(ctx, `INSERT INTO agent_services(agent_id,service_id) VALUES(?,?)`, a.ID, sid); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Store) GetAgent(ctx context.Context, id string) (Agent, error) {
@@ -789,16 +829,52 @@ func (s *Store) GetGrant(ctx context.Context, id string) (Grant, error) {
 
 // ListGrants returns grants, optionally restricted to the given service IDs.
 func (s *Store) ListGrants(ctx context.Context, serviceIDs ...string) ([]Grant, error) {
-	q := grantSelect
-	args := []any{}
-	if len(serviceIDs) > 0 {
-		q += ` WHERE g.service_id IN (?` + strings.Repeat(",?", len(serviceIDs)-1) + `)`
-		for _, id := range serviceIDs {
-			args = append(args, id)
-		}
+	if len(serviceIDs) == 0 {
+		return s.queryGrants(ctx, ``)
 	}
-	q += ` ORDER BY g.issued_at, g.id`
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	in, args := inList(serviceIDs)
+	return s.queryGrants(ctx, ` WHERE g.service_id IN `+in, args...)
+}
+
+// OpenGrants returns the grants on these services that an agent still has to
+// hear about: active ones, and ended ones whose end is not confirmed.
+func (s *Store) OpenGrants(ctx context.Context, serviceIDs ...string) ([]Grant, error) {
+	if len(serviceIDs) == 0 {
+		return nil, nil
+	}
+	in, args := inList(serviceIDs)
+	return s.queryGrants(ctx, ` WHERE g.id IN (SELECT grant_id FROM open_grants) AND g.service_id IN `+in, args...)
+}
+
+// CloseGrant takes a finished grant off the open list. It says nothing about
+// the grant itself, whose rows never change.
+func (s *Store) CloseGrant(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM open_grants WHERE grant_id=?`, id)
+	return err
+}
+
+// RecentGrants returns every open grant and the newest n others, and how many
+// grants there are in total.
+func (s *Store) RecentGrants(ctx context.Context, n int) (gs []Grant, total int, err error) {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM grants`).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	gs, err = s.queryGrants(ctx, ` WHERE g.id IN (SELECT grant_id FROM open_grants) OR g.id IN (SELECT id FROM grants ORDER BY rowid DESC LIMIT ?)`, n)
+	return gs, total, err
+}
+
+func inList(ids []string) (string, []any) {
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	return `(?` + strings.Repeat(",?", len(ids)-1) + `)`, args
+}
+
+// queryGrants returns grants in the order they were given (the row order:
+// grants are never deleted).
+func (s *Store) queryGrants(ctx context.Context, where string, args ...any) ([]Grant, error) {
+	rows, err := s.db.QueryContext(ctx, grantSelect+where+` ORDER BY g.rowid`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -874,7 +950,7 @@ func (s *Store) GetRequest(ctx context.Context, id string) (AccessRequest, error
 }
 
 func (s *Store) ListRequests(ctx context.Context) ([]AccessRequest, error) {
-	rows, err := s.db.QueryContext(ctx, requestSelect+` ORDER BY created_at DESC, id`)
+	rows, err := s.db.QueryContext(ctx, requestSelect+` ORDER BY rowid DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -930,7 +1006,7 @@ func (s *Store) InsertReport(ctx context.Context, r EnforcementReport, audit Aud
 	if n == 0 {
 		return false, nil
 	}
-	if err := insertAudit(ctx, tx, audit); err != nil {
+	if err := s.insertAudit(ctx, tx, audit); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()
@@ -943,7 +1019,7 @@ func (s *Store) ReportsForGrant(ctx context.Context, grantID string) ([]Enforcem
 	rows, err := s.db.QueryContext(ctx, `SELECT agent_id,seq,kind,COALESCE(grant_id,''),COALESCE(device_key,''),COALESCE(service_id,''),allowed,
 		agent_time,agent_monotonic_ns,detail,simulated,received_at FROM enforcement_reports WHERE grant_id=?
 		AND agent_id IN (SELECT agent_id FROM agent_services WHERE service_id=(SELECT service_id FROM grants WHERE id=?))
-		ORDER BY received_at, agent_id, seq`, grantID, grantID)
+		ORDER BY agent_id, seq`, grantID, grantID)
 	if err != nil {
 		return nil, err
 	}
@@ -979,6 +1055,30 @@ func (s *Store) LastReportSimulated(ctx context.Context, agentID string) (*bool,
 	return &sim, err
 }
 
+// Problem is something a gateway said went wrong on it.
+type Problem struct {
+	At     time.Time `json:"at"`
+	Detail string    `json:"detail"`
+}
+
+// LastProblem returns the agent's newest problem report received after since,
+// or nil.
+func (s *Store) LastProblem(ctx context.Context, agentID string, since time.Time) (*Problem, error) {
+	var p Problem
+	var at string
+	err := s.db.QueryRowContext(ctx, `SELECT received_at,detail FROM enforcement_reports WHERE agent_id=? AND kind='problem' ORDER BY seq DESC LIMIT 1`, agentID).Scan(&at, &p.Detail)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if p.At = parseTS(at); !p.At.After(since) {
+		return nil, nil
+	}
+	return &p, nil
+}
+
 // ---- audit ----------------------------------------------------------------
 
 type AuditEvent struct {
@@ -999,7 +1099,7 @@ type execer interface {
 	ExecContext(ctx context.Context, q string, args ...any) (sql.Result, error)
 }
 
-func insertAudit(ctx context.Context, x execer, e AuditEvent) error {
+func (s *Store) insertAudit(ctx context.Context, tx *sql.Tx, e AuditEvent) error {
 	var at any
 	if e.AgentTime != nil {
 		at = ts(*e.AgentTime)
@@ -1008,14 +1108,21 @@ func insertAudit(ctx context.Context, x execer, e AuditEvent) error {
 	if e.AgentSeq != nil {
 		seq = *e.AgentSeq
 	}
-	_, err := x.ExecContext(ctx, `INSERT INTO audit_events(recorded_at,source,actor,kind,grant_id,agent_id,agent_time,agent_seq,simulated,message)
+	res, err := tx.ExecContext(ctx, `INSERT INTO audit_events(recorded_at,source,actor,kind,grant_id,agent_id,agent_time,agent_seq,simulated,message)
 		VALUES(?,?,?,?,?,?,?,?,?,?)`, ts(e.RecordedAt), e.Source, e.Actor, e.Kind, nullStr(e.GrantID), nullStr(e.AgentID), at, seq, boolInt(e.Simulated), e.Message)
-	return err
+	if err != nil {
+		return err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return err
+	}
+	return s.chain(ctx, tx, id)
 }
 
 // AppendAudit records a controller audit event.
 func (s *Store) AppendAudit(ctx context.Context, e AuditEvent) error {
-	return insertAudit(ctx, s.db, e)
+	return s.InTx(ctx, func(tx *Tx) error { return tx.AppendAudit(ctx, e) })
 }
 
 // InTx runs fn inside a transaction; fn receives a Store bound to it.
@@ -1025,7 +1132,7 @@ func (s *Store) InTx(ctx context.Context, fn func(tx *Tx) error) error {
 		return err
 	}
 	defer t.Rollback()
-	if err := fn(&Tx{tx: t}); err != nil {
+	if err := fn(&Tx{tx: t, s: s}); err != nil {
 		return err
 	}
 	return t.Commit()
@@ -1033,7 +1140,10 @@ func (s *Store) InTx(ctx context.Context, fn func(tx *Tx) error) error {
 
 // Tx exposes the writes the controller needs to make atomically with an
 // audit record.
-type Tx struct{ tx *sql.Tx }
+type Tx struct {
+	tx *sql.Tx
+	s  *Store
+}
 
 func (t *Tx) InsertGrant(ctx context.Context, g Grant) error {
 	_, err := t.tx.ExecContext(ctx, `INSERT INTO grants(id,user_id,device_id,service_id,granted_by,reason,issued_at,expires_at,max_offline_ns,signature)
@@ -1047,13 +1157,17 @@ func (t *Tx) InsertRevocation(ctx context.Context, r Revocation) error {
 	return err
 }
 
-func (t *Tx) AppendAudit(ctx context.Context, e AuditEvent) error { return insertAudit(ctx, t.tx, e) }
+func (t *Tx) AppendAudit(ctx context.Context, e AuditEvent) error {
+	return t.s.insertAudit(ctx, t.tx, e)
+}
 
 // AuditFilter narrows ListAudit.
 type AuditFilter struct {
 	GrantIDs []string
 	Source   string
-	AfterID  int64 // only events with id > AfterID
+	AfterID  int64  // only events with id > AfterID
+	Text     string // only events that contain this, in any letter case
+	Newest   int    // only the newest N of them; 0 = all
 }
 
 // LastAuditID returns the highest audit event id (0 if none).
@@ -1081,7 +1195,17 @@ func (s *Store) ListAudit(ctx context.Context, f AuditFilter) ([]AuditEvent, err
 		q += ` AND source=?`
 		args = append(args, f.Source)
 	}
-	q += ` ORDER BY id`
+	if f.Text != "" {
+		q += ` AND (instr(lower(message),lower(?1))>0 OR instr(lower(actor),lower(?1))>0 OR instr(replace(kind,'_',' '),replace(lower(?1),'_',' '))>0 OR grant_id=?1)`
+		q = strings.ReplaceAll(q, "?1", "?")
+		args = append(args, f.Text, f.Text, f.Text, f.Text)
+	}
+	if f.Newest > 0 {
+		q = `SELECT * FROM (` + q + ` ORDER BY id DESC LIMIT ?) ORDER BY 1`
+		args = append(args, f.Newest)
+	} else {
+		q += ` ORDER BY id`
+	}
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err

@@ -31,6 +31,11 @@ type Server struct {
 	Auth *oidcauth.Authenticator
 	// Sessions bounds OIDC console sessions.
 	Sessions SessionConfig
+	// PublicURL is the address gateways use to reach this server. Empty: the
+	// address the administrator's browser used.
+	PublicURL string
+	// CertPEM returns the HTTPS certificate gateways must pin; nil over HTTP.
+	CertPEM func() ([]byte, error)
 }
 
 // Handler returns the HTTP handler.
@@ -57,6 +62,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/grants/{id}", s.admin(s.getGrant))
 	mux.HandleFunc("POST /api/grants/{id}/revoke", s.admin(s.fresh(s.revokeGrant)))
 	mux.HandleFunc("GET /api/audit", s.admin(s.audit))
+	mux.HandleFunc("GET /api/audit.csv", s.admin(s.auditCSV))
+	mux.HandleFunc("POST /api/agents", s.admin(s.fresh(s.createGateway)))
+	mux.HandleFunc("POST /api/agents/{id}/file", s.admin(s.fresh(s.replaceGatewayFile)))
 	mux.HandleFunc("POST /api/services/{id}/mode", s.admin(s.fresh(s.serviceMode)))
 	mux.HandleFunc("GET /api/requests", s.admin(s.listRequests))
 	mux.HandleFunc("POST /api/requests", s.admin(s.createRequest))
@@ -67,7 +75,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/devices/{id}/wireguard", s.admin(s.deviceWireGuard))
 	mux.HandleFunc("POST /api/agents/{id}/wireguard", s.admin(s.fresh(s.gatewayWireGuard)))
 	mux.HandleFunc("POST /api/devices/{id}/retire", s.admin(s.fresh(s.retireDevice)))
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// `pacp replace-key` was run while this server was up: it still signs
+		// with the old key, so it must not decide anything any more.
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			if err := s.C.CheckSigningKey(r.Context()); err != nil {
+				fail(w, err)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 // consolePage and refusedPage have the product name filled in.
@@ -178,7 +196,7 @@ func fail(w http.ResponseWriter, err error) {
 		code = http.StatusBadRequest
 	case errors.Is(err, controller.ErrEngineersOnly), errors.Is(err, controller.ErrSelfApproval), errors.Is(err, controller.ErrSelfGrant):
 		code = http.StatusForbidden
-	case errors.Is(err, controller.ErrExists), errors.Is(err, controller.ErrNoGatewayAddress), errors.Is(err, controller.ErrAlreadyRevoked), errors.Is(err, controller.ErrAlreadyExpired), errors.Is(err, controller.ErrRequestDecided):
+	case errors.Is(err, controller.ErrExists), errors.Is(err, controller.ErrNoGatewayAddress), errors.Is(err, controller.ErrAlreadyRevoked), errors.Is(err, controller.ErrAlreadyExpired), errors.Is(err, controller.ErrRequestDecided), errors.Is(err, controller.ErrRequestExpired):
 		code = http.StatusConflict
 	}
 	writeJSON(w, code, apiError{Error: err.Error()})
@@ -327,6 +345,9 @@ func (s *Server) directory(w http.ResponseWriter, r *http.Request, actor store.U
 		// LastReportSimulated is what the agent itself last said about its
 		// data plane; null until it reports something.
 		LastReportSimulated *bool `json:"last_report_simulated"`
+		// Problem is the last thing that went wrong on the gateway in the past
+		// day, by its own account.
+		Problem *store.Problem `json:"problem"`
 	}
 	type userView struct {
 		store.User
@@ -348,7 +369,14 @@ func (s *Server) directory(w http.ResponseWriter, r *http.Request, actor store.U
 			fail(w, err)
 			return
 		}
-		av = append(av, agentView{x, s.C.AgentHealth(x), sim})
+		var pr *store.Problem
+		if actor.Role == "admin" {
+			if pr, err = s.C.Store().LastProblem(r.Context(), x.ID, s.C.Now().Add(-24*time.Hour)); err != nil {
+				fail(w, err)
+				return
+			}
+		}
+		av = append(av, agentView{x, s.C.AgentHealth(x), sim, pr})
 	}
 	// A new setup has no devices or services yet: send [], never null.
 	writeJSON(w, 200, map[string]any{"users": uv, "devices": append([]store.Device{}, d...), "services": append([]store.Service{}, sv...), "agents": av})
@@ -444,7 +472,20 @@ func view(s controller.GrantStatus) GrantView {
 }
 
 func (s *Server) listGrants(w http.ResponseWriter, r *http.Request, actor store.User) {
-	ss, err := s.C.ListGrantStatus(r.Context())
+	// ?recent=N: every open grant and the newest N others.
+	n, err := limit(r, "recent")
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	var ss []controller.GrantStatus
+	total := 0
+	if n > 0 {
+		ss, total, err = s.C.RecentGrantStatus(r.Context(), n)
+	} else {
+		ss, err = s.C.ListGrantStatus(r.Context())
+		total = len(ss)
+	}
 	if err != nil {
 		fail(w, err)
 		return
@@ -456,7 +497,11 @@ func (s *Server) listGrants(w http.ResponseWriter, r *http.Request, actor store.
 		}
 		out = append(out, s.view(ss[i]))
 	}
-	writeJSON(w, 200, map[string]any{"controller_time": s.C.Now(), "grants": out})
+	res := map[string]any{"controller_time": s.C.Now(), "grants": out}
+	if actor.Role == "admin" {
+		res["total"] = total
+	}
+	writeJSON(w, 200, res)
 }
 
 // canSeeGrant: administrators see every grant, anyone else only their own.
@@ -566,11 +611,12 @@ func (s *Server) revokeGrant(w http.ResponseWriter, r *http.Request, actor store
 }
 
 func (s *Server) audit(w http.ResponseWriter, r *http.Request, actor store.User) {
-	f := store.AuditFilter{Source: r.URL.Query().Get("source")}
-	g := r.URL.Query().Get("grant")
-	if g != "" {
-		f.GrantIDs = []string{g}
+	f, err := auditFilter(r)
+	if err != nil {
+		fail(w, err)
+		return
 	}
+	g := r.URL.Query().Get("grant")
 	if actor.Role != "admin" {
 		// The full audit log is for administrators. An engineer may read the
 		// history of one of their own grants.
@@ -639,7 +685,7 @@ type RequestView struct {
 }
 
 func (s *Server) requestView(ctx context.Context, r store.AccessRequest) RequestView {
-	v := RequestView{ID: r.ID, Status: r.Status, Duration: r.Duration.String(), Reason: r.Reason, CreatedAt: r.CreatedAt,
+	v := RequestView{ID: r.ID, Status: s.C.RequestStatus(r), Duration: r.Duration.String(), Reason: r.Reason, CreatedAt: r.CreatedAt,
 		DecidedAt: r.DecidedAt, DecisionReason: r.DecisionReason, GrantID: r.GrantID}
 	if u, err := s.C.Store().GetUser(ctx, r.RequesterID); err == nil {
 		v.Requester = u.Email

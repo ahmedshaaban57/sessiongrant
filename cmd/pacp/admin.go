@@ -25,19 +25,24 @@ func runInit(ctx context.Context, args []string) error {
 	name := fs.String("admin-name", "", "your name (required)")
 	gateway := fs.String("gateway", "gateway-1", "name of the gateway that will enforce access")
 	addr := fs.String("addr", "127.0.0.1:8443", "HTTPS address the controller will use with `pacp up`")
+	url := fs.String("url", "", "address gateways use to reach this server (default https://ADDR)")
+	hosts := fs.String("tls-hosts", "", "extra comma-separated host names / IPs for the HTTPS certificate")
 	fs.Parse(args)
 	if *email == "" || *name == "" {
 		return fmt.Errorf("both -admin-email and -admin-name are required")
+	}
+	if *url == "" {
+		*url = "https://" + *addr
 	}
 	db := filepath.Join(*dir, "pacp.db")
 	if _, err := os.Stat(db); err == nil {
 		return fmt.Errorf("%s already exists; use another -dir", db)
 	}
-	certPEM, err := tlsutil.Ensure(filepath.Join(*dir, "tls"), hostOf(*addr))
+	certPEM, err := tlsutil.Ensure(filepath.Join(*dir, "tls"), append(splitList(*hosts), hostOf(*addr))...)
 	if err != nil {
 		return err
 	}
-	err = initDB(ctx, db, filepath.Join(*dir, "seed.json"), "https://"+*addr, *email, *name, *gateway, certPEM)
+	err = initDB(ctx, db, filepath.Join(*dir, "seed.json"), *url, *email, *name, *gateway, certPEM)
 	if err != nil {
 		os.Remove(db) // do not leave a half-made database behind: the next try must start clean
 		return err

@@ -13,4 +13,4 @@ What the project does, how it works, and how to run and use it, with pictures.
 | 5 | [الاستخدام الحقيقي على Linux](ar/05-real-use.md) | [Real use on Linux](en/05-real-use.md) |
 | 6 | [لو حاجة ماشتغلتش](ar/06-problems.md) | [If something goes wrong](en/06-problems.md) |
 
-عايز تفهم اتعمل إزاي؟ / How it was built: [how-we-made-it](../how-we-made-it/README.md).
+عايز تفهم اتعمل إزاي؟ / How it was built: [how-we-make](../how-we-make/README.md).

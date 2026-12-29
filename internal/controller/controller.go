@@ -40,6 +40,9 @@ type Config struct {
 	// DisableAdminToken turns off the shared break-glass admin token, e.g.
 	// once admins sign in through OIDC.
 	DisableAdminToken bool
+	// RequestTTL is how long an access request waits for a decision. After
+	// that nobody can approve it: the need may be long over. 0 = no limit.
+	RequestTTL time.Duration
 	// SigningKeyFile is the file with the signing key. Empty means next to the
 	// database: SigningKeyFile(database path).
 	SigningKeyFile string
@@ -47,7 +50,7 @@ type Config struct {
 
 // DefaultConfig returns the configuration used by the demo.
 func DefaultConfig() Config {
-	return Config{MaxGrantDuration: 8 * time.Hour, ExpiryGrace: 2 * time.Minute, AgentStaleAfter: 30 * time.Second,
+	return Config{MaxGrantDuration: 8 * time.Hour, ExpiryGrace: 2 * time.Minute, AgentStaleAfter: 30 * time.Second, RequestTTL: 24 * time.Hour,
 		TunnelPrefix: netip.MustParsePrefix("100.64.0.0/24")}
 }
 
@@ -57,6 +60,8 @@ type Controller struct {
 	clk  clock.Clock
 	priv ed25519.PrivateKey
 	cfg  Config
+	// keySince is when the signing key was last replaced (zero: never).
+	keySince time.Time
 }
 
 // New loads the controller's signing key from its file, creating one for a new
@@ -74,8 +79,20 @@ func New(ctx context.Context, st *store.Store, clk clock.Clock, cfg Config) (*Co
 	}
 	cfg.TunnelPrefix = cfg.TunnelPrefix.Masked()
 	c := &Controller{st: st, clk: clk, priv: priv, cfg: cfg}
+	if c.keySince, err = keyReplacedAt(ctx, st); err != nil {
+		return nil, err
+	}
 	if moved {
 		if err := c.audit(ctx, "system", "signing_key_moved", "", "", "the signing key was moved out of the database into its own file; the key itself did not change"); err != nil {
+			return nil, err
+		}
+	}
+	adopted, err := st.SetAuditSigner(ctx, func(msg []byte) []byte { return ed25519.Sign(priv, msg) })
+	if err != nil {
+		return nil, fmt.Errorf("controller: start the audit chain: %w", err)
+	}
+	if adopted > 0 {
+		if err := c.audit(ctx, "system", "audit_chain_started", "", "", fmt.Sprintf("from now on every entry in this log is signed; the %d older entries are vouched for only from this moment", adopted)); err != nil {
 			return nil, err
 		}
 	}
@@ -451,6 +468,17 @@ func (c *Controller) spec(g store.Grant, dev store.Device, svc store.Service) po
 		IssuedAt: g.IssuedAt, ExpiresAt: g.ExpiresAt, MaxOffline: g.MaxOffline}
 }
 
+// signedSpec is what an agent gets for a grant. A grant is signed when it is
+// given; if the signing key was replaced since, it is signed again with the new
+// one. Only ended grants can be in that case: ReplaceSigningKey revokes the rest.
+func (c *Controller) signedSpec(g store.Grant, dev store.Device, svc store.Service) (policy.SignedGrant, error) {
+	sg := policy.SignedGrant{Spec: c.spec(g, dev, svc), Signature: g.Signature}
+	if !g.IssuedAt.After(c.keySince) && (g.Revocation != nil || !c.Now().Before(g.ExpiresAt)) {
+		return policy.Sign(c.priv, sg.Spec)
+	}
+	return sg, nil
+}
+
 // RevokeGrant records an administrative revocation. Until the agent that
 // enforces the grant acknowledges it (or the grant's local deadline passes),
 // the status view reports REVOCATION PENDING.
@@ -507,13 +535,20 @@ func (c *Controller) Sync(ctx context.Context, agentID, nonce string, reports []
 	if snap.LastReportSeq, err = c.st.LastReportSeq(ctx, agentID); err != nil {
 		return snap, err
 	}
-	grants, err := c.st.ListGrants(ctx, agent.ServiceIDs...)
+	grants, err := c.st.OpenGrants(ctx, agent.ServiceIDs...)
 	if err != nil {
 		return snap, err
 	}
+	names := c.newLookup()
 	for _, g := range grants {
 		if g.Revocation != nil {
 			acked, err := c.revocationAcked(ctx, g.ID)
+			if err != nil {
+				return snap, err
+			}
+			if acked {
+				err = c.st.CloseGrant(ctx, g.ID)
+			}
 			if err != nil {
 				return snap, err
 			}
@@ -522,15 +557,11 @@ func (c *Controller) Sync(ctx context.Context, agentID, nonce string, reports []
 				// Always send the signed spec, even when the delivery log says
 				// no agent was ever sent the grant: the agent then checks its
 				// data plane before confirming, instead of trusting that log.
-				dev, err := c.st.GetDevice(ctx, g.DeviceID)
+				sg, err := names.signed(ctx, g)
 				if err != nil {
 					return snap, err
 				}
-				svc, err := c.st.GetService(ctx, g.ServiceID)
-				if err != nil {
-					return snap, err
-				}
-				snap.RevokedGrants = append(snap.RevokedGrants, policy.SignedGrant{Spec: c.spec(g, dev, svc), Signature: g.Signature})
+				snap.RevokedGrants = append(snap.RevokedGrants, sg)
 				if first, err := c.st.RecordDelivery(ctx, g.ID, agentID, "revocation", now); err != nil {
 					return snap, err
 				} else if first {
@@ -547,35 +578,33 @@ func (c *Controller) Sync(ctx context.Context, agentID, nonce string, reports []
 			if err != nil {
 				return snap, err
 			}
-			if sent == nil {
-				continue // never sent to an agent: nothing to confirm
+			if sent == nil { // never sent to an agent: nothing to confirm
+				if err := c.st.CloseGrant(ctx, g.ID); err != nil {
+					return snap, err
+				}
+				continue
 			}
 			done, err := c.endConfirmed(ctx, g.ID)
 			if err != nil {
 				return snap, err
 			}
-			if !done {
-				dev, err := c.st.GetDevice(ctx, g.DeviceID)
-				if err != nil {
-					return snap, err
-				}
-				svc, err := c.st.GetService(ctx, g.ServiceID)
-				if err != nil {
-					return snap, err
-				}
-				snap.Ended = append(snap.Ended, policy.SignedGrant{Spec: c.spec(g, dev, svc), Signature: g.Signature})
+			if done {
+				err = c.st.CloseGrant(ctx, g.ID)
+			} else {
+				var sg policy.SignedGrant
+				sg, err = names.signed(ctx, g)
+				snap.Ended = append(snap.Ended, sg)
+			}
+			if err != nil {
+				return snap, err
 			}
 			continue
 		}
-		dev, err := c.st.GetDevice(ctx, g.DeviceID)
+		sg, err := names.signed(ctx, g)
 		if err != nil {
 			return snap, err
 		}
-		svc, err := c.st.GetService(ctx, g.ServiceID)
-		if err != nil {
-			return snap, err
-		}
-		snap.Grants = append(snap.Grants, policy.SignedGrant{Spec: c.spec(g, dev, svc), Signature: g.Signature})
+		snap.Grants = append(snap.Grants, sg)
 		if first, err := c.st.RecordDelivery(ctx, g.ID, agentID, "grant", now); err != nil {
 			return snap, err
 		} else if first {
@@ -628,7 +657,7 @@ func (c *Controller) endConfirmed(ctx context.Context, grantID string) (bool, er
 // knownReportKinds are the report kinds an agent may send.
 var knownReportKinds = map[policy.ReportKind]bool{
 	policy.ReportInstalled: true, policy.ReportRemoved: true, policy.ReportNotPresent: true, policy.ReportExpiredLocally: true,
-	policy.ReportRejected: true, policy.ReportDecision: true, policy.ReportClockSkew: true, policy.ReportEndVerified: true,
+	policy.ReportRejected: true, policy.ReportProblem: true, policy.ReportDecision: true, policy.ReportClockSkew: true, policy.ReportEndVerified: true,
 }
 
 // ReportRefused is the kind stored in place of a report the controller will
@@ -710,6 +739,8 @@ func (c *Controller) describe(ctx context.Context, r policy.Report) string {
 		msg = "confirmed after restart that the ended grant is not in the data plane"
 	case policy.ReportRejected:
 		msg = "rejected grant"
+	case policy.ReportProblem:
+		msg = "gateway problem"
 	case policy.ReportDecision:
 		verdict := "DENY"
 		if r.Allowed != nil && *r.Allowed {

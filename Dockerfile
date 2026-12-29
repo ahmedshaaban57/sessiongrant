@@ -4,7 +4,7 @@
 #   docker run ... pacp agent        enforcement agent (SIMULATED backend by default)
 # See packaging/docker/README.md and docker-compose.yml.
 
-FROM golang:1.26-alpine AS build
+FROM golang:1.27-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -13,7 +13,7 @@ ARG VERSION=dev
 # Pure Go (SQLite is modernc.org/sqlite), so CGO stays off and the binary is static.
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/pacp ./cmd/pacp
 
-FROM alpine:3.22
+FROM alpine:3.25
 # No extra packages: alpine already ships a CA bundle, and agents pin the
 # controller's own certificate anyway. busybox gives the entrypoint a shell
 # and the compose healthcheck its wget.

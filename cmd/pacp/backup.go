@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,7 +13,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
+
+	"filippo.io/age"
 
 	"github.com/ahmedshaaban57/sessiongrant/internal/clock"
 	"github.com/ahmedshaaban57/sessiongrant/internal/controller"
@@ -46,19 +50,89 @@ type manifest struct {
 func runBackup(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("backup", flag.ExitOnError)
 	dir := fs.String("dir", "pacp-data", "data folder to back up")
-	out := fs.String("out", "", "backup file to create (required; must not exist)")
+	out := fs.String("out", "", "backup file to create (must not exist)")
+	outDir := fs.String("out-dir", "", "instead of -out: folder for a series of backups, each named by its time")
+	keep := fs.Int("keep", 0, "with -out-dir: keep only the newest N backups of the series (0: all)")
+	passFile := fs.String("passphrase-file", "", "encrypt the backup with the passphrase in this file (the age format)")
 	fs.Parse(args)
-	if *out == "" {
-		return errors.New("-out is required, for example: pacp backup -out pacp-backup.zip")
+	if (*out == "") == (*outDir == "") {
+		return errors.New("give -out FILE or -out-dir FOLDER, for example: pacp backup -out pacp-backup.zip")
 	}
-	if err := backup(ctx, *dir, *out); err != nil {
+	if *keep < 0 || *keep > 0 && *outDir == "" {
+		return errors.New("-keep needs a number above 0, and -out-dir")
+	}
+	pass, err := readPassphrase(*passFile)
+	if err != nil {
 		return err
 	}
-	fmt.Printf("Saved %s to %s.\nThis file holds keys and tokens. Keep it as safe as the server itself, and on another computer.\n", *dir, *out)
+	if *outDir != "" {
+		if err := os.MkdirAll(*outDir, 0o700); err != nil {
+			return err
+		}
+		*out = filepath.Join(*outDir, seriesPrefix+time.Now().UTC().Format("20060102-150405")+".zip")
+		if pass != "" {
+			*out += ".age"
+		}
+	}
+	if err := backup(ctx, *dir, *out, pass); err != nil {
+		return err
+	}
+	fmt.Printf("Saved %s to %s.\n", *dir, *out)
+	if pass == "" {
+		fmt.Println("This file holds keys and tokens. Keep it as safe as the server itself, and on another computer.")
+	} else {
+		fmt.Println("It is encrypted. Without the passphrase nobody can read it, you included: keep the passphrase somewhere else.")
+	}
+	if *keep > 0 {
+		return prune(*outDir, *keep)
+	}
 	return nil
 }
 
-func backup(ctx context.Context, dir, out string) (err error) {
+const seriesPrefix = "pacp-backup-"
+
+// prune deletes all but the newest keep backups of a series. The names sort by
+// time. Files that are not named like the series are never touched.
+func prune(dir string, keep int) error {
+	es, err := os.ReadDir(dir) // sorted by name
+	if err != nil {
+		return err
+	}
+	var mine []string
+	for _, e := range es {
+		stamp, ok := strings.CutPrefix(e.Name(), seriesPrefix)
+		stamp = strings.TrimSuffix(strings.TrimSuffix(stamp, ".age"), ".zip")
+		if _, err := time.Parse("20060102-150405", stamp); ok && err == nil && e.Type().IsRegular() {
+			mine = append(mine, e.Name())
+		}
+	}
+	for _, n := range mine[:max(0, len(mine)-keep)] {
+		if err := os.Remove(filepath.Join(dir, n)); err != nil {
+			return err
+		}
+		fmt.Printf("Deleted the old backup %s.\n", n)
+	}
+	return nil
+}
+
+// readPassphrase returns the first line of the file, or "" without one.
+func readPassphrase(path string) (string, error) {
+	if path == "" {
+		return "", nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	line, _, _ := strings.Cut(string(b), "\n")
+	line = strings.TrimSuffix(line, "\r")
+	if len(line) < 12 {
+		return "", fmt.Errorf("the passphrase in %s is shorter than 12 characters; whoever gets the backup could guess it", path)
+	}
+	return line, nil
+}
+
+func backup(ctx context.Context, dir, out, pass string) (err error) {
 	st, err := openExisting(filepath.Join(dir, dbName))
 	if err != nil {
 		return err
@@ -84,7 +158,17 @@ func backup(ctx context.Context, dir, out string) (err error) {
 		return err
 	}
 	defer f.Close()
-	z := zip.NewWriter(f)
+	var w io.WriteCloser = nopCloser{f}
+	if pass != "" {
+		to, err := age.NewScryptRecipient(pass)
+		if err != nil {
+			return err
+		}
+		if w, err = age.Encrypt(f, to); err != nil {
+			return err
+		}
+	}
+	z := zip.NewWriter(w)
 	add := func(name, path string) error {
 		src, err := os.Open(path)
 		if err != nil {
@@ -118,17 +202,52 @@ func backup(ctx context.Context, dir, out string) (err error) {
 			return err
 		}
 	}
-	w, err := z.Create(manifestName)
+	mw, err := z.Create(manifestName)
 	if err != nil {
 		return err
 	}
-	if err := json.NewEncoder(w).Encode(m); err != nil {
+	if err := json.NewEncoder(mw).Encode(m); err != nil {
 		return err
 	}
-	if err := errors.Join(z.Close(), f.Sync(), f.Close()); err != nil {
+	if err := errors.Join(z.Close(), w.Close(), f.Sync(), f.Close()); err != nil {
 		return err
 	}
 	return os.Rename(part, out)
+}
+
+type nopCloser struct{ io.Writer }
+
+func (nopCloser) Close() error { return nil }
+
+const ageHeader = "age-encryption.org/"
+
+// openBackup returns the zip in the backup file, decrypted if it needs to be.
+func openBackup(path, pass string) (*zip.Reader, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if bytes.HasPrefix(b, []byte(ageHeader)) {
+		if pass == "" {
+			return nil, fmt.Errorf("%s is encrypted; add -passphrase-file with the file that holds its passphrase", path)
+		}
+		id, err := age.NewScryptIdentity(pass)
+		if err != nil {
+			return nil, err
+		}
+		r, err := age.Decrypt(bytes.NewReader(b), id)
+		if err != nil {
+			return nil, fmt.Errorf("%s: wrong passphrase, or the file is damaged: %w", path, err)
+		}
+		if b, err = io.ReadAll(r); err != nil {
+			return nil, fmt.Errorf("%s is damaged: %w", path, err)
+		}
+	}
+	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return z, nil
 }
 
 func runRestore(ctx context.Context, args []string) error {
@@ -136,11 +255,16 @@ func runRestore(ctx context.Context, args []string) error {
 	from := fs.String("from", "", "backup file made by `pacp backup` (required)")
 	dir := fs.String("dir", "", "new data folder to create (required; must not exist or be empty)")
 	email := fs.String("admin-email", "", "administrator who does the restore and gets a new token (default: the one in the backup's seed.json)")
+	passFile := fs.String("passphrase-file", "", "file with the passphrase, if the backup is encrypted")
 	fs.Parse(args)
 	if *from == "" || *dir == "" {
 		return errors.New("-from and -dir are required, for example: pacp restore -from pacp-backup.zip -dir restored-data")
 	}
-	m, res, err := restore(ctx, *from, *dir, *email)
+	pass, err := readPassphrase(*passFile)
+	if err != nil {
+		return err
+	}
+	m, res, err := restore(ctx, *from, *dir, *email, pass)
 	if err != nil {
 		return err
 	}
@@ -161,13 +285,12 @@ Stop the old server, then start this one: pacp up -dir %s
 	return nil
 }
 
-func restore(ctx context.Context, from, dir, adminEmail string) (m manifest, res controller.RestoreResult, err error) {
-	z, err := zip.OpenReader(from)
+func restore(ctx context.Context, from, dir, adminEmail, pass string) (m manifest, res controller.RestoreResult, err error) {
+	z, err := openBackup(from, pass)
 	if err != nil {
-		return m, res, fmt.Errorf("%s: %w", from, err)
+		return m, res, err
 	}
-	defer z.Close()
-	b, err := readZip(&z.Reader, manifestName)
+	b, err := readZip(z, manifestName)
 	if err != nil {
 		return m, res, fmt.Errorf("%s is not a pacp backup: %w", from, err)
 	}
@@ -198,7 +321,7 @@ func restore(ctx context.Context, from, dir, adminEmail string) (m manifest, res
 		if !listed && i > 0 {
 			continue
 		}
-		b, err := readZip(&z.Reader, name)
+		b, err := readZip(z, name)
 		if err != nil {
 			return m, res, err
 		}

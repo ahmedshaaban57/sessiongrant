@@ -140,6 +140,12 @@ type Sweeper interface {
 	Sweep() error
 }
 
+// Verifier is implemented by backends whose rules other software can remove or
+// change. Verify puts them back and says what was wrong ("" if nothing).
+type Verifier interface {
+	Verify() (repaired string, err error)
+}
+
 // Prober is implemented by backends that can say whether the data plane
 // would let a rule's traffic through right now, without the backend having
 // installed that rule itself (for example after an agent restart).

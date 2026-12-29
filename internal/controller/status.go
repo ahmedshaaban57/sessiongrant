@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -68,7 +69,7 @@ func (c *Controller) GrantStatus(ctx context.Context, grantID string) (GrantStat
 	if err != nil {
 		return GrantStatus{}, err
 	}
-	return c.statusOf(ctx, g)
+	return c.newLookup().statusOf(ctx, g)
 }
 
 // ListGrantStatus returns the status of every grant.
@@ -77,9 +78,25 @@ func (c *Controller) ListGrantStatus(ctx context.Context) ([]GrantStatus, error)
 	if err != nil {
 		return nil, err
 	}
+	return c.statuses(ctx, gs)
+}
+
+// RecentGrantStatus returns the status of every grant that is still open and of
+// the newest n others, and how many grants there are in total.
+func (c *Controller) RecentGrantStatus(ctx context.Context, n int) ([]GrantStatus, int, error) {
+	gs, total, err := c.st.RecentGrants(ctx, n)
+	if err != nil {
+		return nil, 0, err
+	}
+	out, err := c.statuses(ctx, gs)
+	return out, total, err
+}
+
+func (c *Controller) statuses(ctx context.Context, gs []store.Grant) ([]GrantStatus, error) {
+	names := c.newLookup()
 	out := make([]GrantStatus, 0, len(gs))
 	for _, g := range gs {
-		s, err := c.statusOf(ctx, g)
+		s, err := names.statusOf(ctx, g)
 		if err != nil {
 			return nil, err
 		}
@@ -88,32 +105,85 @@ func (c *Controller) ListGrantStatus(ctx context.Context) ([]GrantStatus, error)
 	return out, nil
 }
 
-func (c *Controller) statusOf(ctx context.Context, g store.Grant) (GrantStatus, error) {
+// lookup remembers the people, devices, services and agents it has read, for
+// the length of one request.
+type lookup struct {
+	*Controller
+	users    map[string]store.User
+	devices  map[string]store.Device
+	services map[string]store.Service
+	agents   map[string]store.Agent // by service ID
+}
+
+func (c *Controller) newLookup() *lookup {
+	return &lookup{c, map[string]store.User{}, map[string]store.Device{}, map[string]store.Service{}, map[string]store.Agent{}}
+}
+
+func cached[T any](ctx context.Context, m map[string]T, id string, get func(context.Context, string) (T, error)) (T, error) {
+	if v, ok := m[id]; ok {
+		return v, nil
+	}
+	v, err := get(ctx, id)
+	if err == nil {
+		m[id] = v
+	}
+	return v, err
+}
+
+func (l *lookup) user(ctx context.Context, id string) (store.User, error) {
+	return cached(ctx, l.users, id, l.st.GetUser)
+}
+
+// agentFor returns the zero Agent if no agent fronts the service.
+func (l *lookup) agentFor(ctx context.Context, serviceID string) (store.Agent, error) {
+	return cached(ctx, l.agents, serviceID, func(ctx context.Context, id string) (store.Agent, error) {
+		aid, err := l.st.AgentForService(ctx, id)
+		if errors.Is(err, store.ErrNotFound) {
+			return store.Agent{}, nil
+		}
+		if err != nil {
+			return store.Agent{}, err
+		}
+		return l.st.GetAgent(ctx, aid)
+	})
+}
+
+func (l *lookup) signed(ctx context.Context, g store.Grant) (policy.SignedGrant, error) {
+	dev, err := cached(ctx, l.devices, g.DeviceID, l.st.GetDevice)
+	if err != nil {
+		return policy.SignedGrant{}, err
+	}
+	svc, err := cached(ctx, l.services, g.ServiceID, l.st.GetService)
+	if err != nil {
+		return policy.SignedGrant{}, err
+	}
+	return l.signedSpec(g, dev, svc)
+}
+
+func (c *lookup) statusOf(ctx context.Context, g store.Grant) (GrantStatus, error) {
 	s := GrantStatus{Grant: g}
 	var err error
-	if s.User, err = c.st.GetUser(ctx, g.UserID); err != nil {
+	if s.User, err = c.user(ctx, g.UserID); err != nil {
 		return s, err
 	}
-	if s.GrantedBy, err = c.st.GetUser(ctx, g.GrantedBy); err != nil {
+	if s.GrantedBy, err = c.user(ctx, g.GrantedBy); err != nil {
 		return s, err
 	}
 	if g.Revocation != nil {
-		u, err := c.st.GetUser(ctx, g.Revocation.RevokedBy)
+		u, err := c.user(ctx, g.Revocation.RevokedBy)
 		if err != nil {
 			return s, err
 		}
 		s.RevokedBy = &u
 	}
-	if s.Device, err = c.st.GetDevice(ctx, g.DeviceID); err != nil {
+	if s.Device, err = cached(ctx, c.devices, g.DeviceID, c.st.GetDevice); err != nil {
 		return s, err
 	}
-	if s.Service, err = c.st.GetService(ctx, g.ServiceID); err != nil {
+	if s.Service, err = cached(ctx, c.services, g.ServiceID, c.st.GetService); err != nil {
 		return s, err
 	}
-	if aid, err := c.st.AgentForService(ctx, g.ServiceID); err == nil {
-		if s.Agent, err = c.st.GetAgent(ctx, aid); err != nil {
-			return s, err
-		}
+	if s.Agent, err = c.agentFor(ctx, g.ServiceID); err != nil {
+		return s, err
 	}
 	if s.GrantSentAt, err = c.st.FirstDelivery(ctx, g.ID, "grant"); err != nil {
 		return s, err
@@ -129,7 +199,9 @@ func (c *Controller) statusOf(ctx context.Context, g store.Grant) (GrantStatus, 
 		r := &reps[i]
 		switch policy.ReportKind(r.Kind) {
 		case policy.ReportInstalled:
-			s.InstalledAck = r
+			// The latest of the two answers counts: a grant that failed to
+			// install at first is open once the retry worked.
+			s.InstalledAck, s.RejectedAck = r, nil
 		case policy.ReportRemoved, policy.ReportNotPresent:
 			s.RemovedAck = r
 		case policy.ReportExpiredLocally:

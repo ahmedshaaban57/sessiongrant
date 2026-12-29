@@ -22,7 +22,9 @@ The ring around a gate shrinks with time. Click a gate for its details, or a dev
 already chosen.
 
 **The access list** has the filters **Now** (not ended), **Active**, **Waiting**, **Ended** and **All**, a search box, and
-**Details** and **Revoke** on each row.
+**Details** and **Revoke** on each row. Ended access has **Give again** instead (**Ask again** for engineers): it opens the form with the
+same person, device and service already chosen. With hundreds of old entries the page loads the newest ones first; **Load everything**
+at the bottom brings the rest.
 
 ## Give access
 
@@ -50,7 +52,8 @@ when someone asks "how do you know it closed?". Below are **Technical details** 
 ![The Requests page](../../screenshots/requests.png)
 
 An engineer presses **Ask for access**. An administrator presses **Approve** or **Refuse** (refusing needs a reason). Nobody can
-approve their own request, and time starts at **approval**, not at the request.
+approve their own request, and time starts at **approval**, not at the request. A request that nobody answers within 24 hours becomes
+**Expired** and can no longer be approved.
 
 ## Setup: gateways, services, people and devices
 
@@ -58,8 +61,16 @@ For administrators. Engineers see the same place as **Network**, without the but
 
 ![The Setup page](../../screenshots/setup.png)
 
-**Gateways** are **In contact** or **Out of contact**, and their blocking is **Simulated** or **Real**. They are added on the
-server, not here. Press **Set the WireGuard address** once and type the gateway's public key and the address devices connect to,
+**Gateways** are **In contact**, **Out of contact** or **Never connected**, and their blocking is **Simulated** or **Real**. If a gateway
+had trouble in the last day, such as a firewall rule that it could not write, its card says so in red.
+
+- **Add a gateway** asks for a name and gives **one file** to put on the gateway machine. The window shows the command to run there. The
+  file is the gateway's identity: **it is shown once**, so download it before you close the window.
+- **New gateway file** replaces a lost or leaked file. The old one stops working at once.
+
+![The window with the gateway file](../../screenshots/gateway-file.png)
+
+Press **Set the WireGuard address** once and type the gateway's public key and the address devices connect to,
 such as `vpn.example.com:51820`. Without them there are no WireGuard files for devices.
 
 **Services.** **Add a service** asks for a name, an address with port such as `10.20.0.40:443`, the gateway in front of it, and
@@ -100,8 +111,9 @@ is stolen.
 
 ![The Activity page](../../screenshots/activity.png)
 
-Administrators only. Switch between **Control plane recorded** (decisions) and **Gateway confirmed** (what gateways did). The
-program cannot edit or delete entries.
+Administrators only. Switch between **Control plane recorded** (decisions) and **Gateway confirmed** (what gateways did). The search box
+looks through the whole log, not only what is on the page. **Download CSV** saves the whole log for Excel. The program cannot edit or
+delete entries, and [one command](05-real-use.md#is-the-log-still-as-it-was-written) shows whether somebody changed the database file by hand.
 
 ## Guide: what each state means
 

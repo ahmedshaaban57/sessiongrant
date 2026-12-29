@@ -1,0 +1,36 @@
+# Runs once at boot, before the network is up: the services behind this gateway
+# can then be reached only through the tunnel, even while the agent is not
+# running yet. Installed by install.sh --wireguard.
+[Unit]
+Description=pacp boot guard: protected services are tunnel-only
+DefaultDependencies=no
+# A firewall service that starts later would wipe these rules.
+After=local-fs.target nftables.service ufw.service firewalld.service
+Before=network-pre.target pacp-agent.service shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=pacp
+Group=pacp
+Environment=PACP_SEED=/var/lib/pacp/seed.json
+Environment=PACP_WG_IFACE=wg0
+EnvironmentFile=-/etc/pacp/pacp.env
+StateDirectory=pacp
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/pacp guard -gateway ${PACP_SEED} -wg-iface ${PACP_WG_IFACE}
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/csv"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -369,4 +371,63 @@ func FuzzAuthCallback(f *testing.F) {
 
 func controllerIssue(z *fz) controller.IssueRequest {
 	return controller.IssueRequest{ActorID: z.e.Admin.ID, UserID: z.e.Engineer.ID, DeviceID: z.e.Laptop.ID, ServiceID: z.e.Historian.ID, Duration: time.Hour, Reason: "fuzz"}
+}
+
+// ---- gateways and the log -------------------------------------------------------------------------
+
+func FuzzCreateGateway(f *testing.F) {
+	z := newFz(f, nil)
+	for _, s := range []string{`{"name":"gw-9"}`, `{"name":"../x"}`, `{"name":"a\u0000"}`, `{"name":"بوابة"}`, `[]`, ``} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, body []byte) {
+		code, out := z.do("POST", "/api/agents", z.e.Admin.Email, z.adminTok, body)
+		no5xx(t, "POST /api/agents", code, out)
+		if code == 201 {
+			var v struct{ Filename string }
+			json.Unmarshal(out, &v)
+			if v.Filename != filepath.Base(v.Filename) || strings.ContainsAny(v.Filename, "\\/\r\n\"<> ") {
+				t.Fatalf("file name %q is not safe to save", v.Filename)
+			}
+		}
+	})
+}
+
+// Whatever people typed, the CSV reads back whole and no cell is a formula.
+func FuzzAuditCSV(f *testing.F) {
+	for _, s := range []string{"=1+1", "\t=1", "a,\"b\"\n", "\r\n=x", "مرحبا", "\x00", "'"} {
+		f.Add(s, s)
+	}
+	f.Fuzz(func(t *testing.T, actor, msg string) {
+		var b bytes.Buffer
+		if err := httpapi.WriteAuditCSV(&b, []store.AuditEvent{{ID: 7, Actor: actor, Message: msg}}); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(b.String(), "\ufeff"))).ReadAll()
+		if err != nil || len(rows) != 2 || len(rows[1]) != 10 {
+			t.Fatalf("does not read back: %v %q", err, rows)
+		}
+		for i, want := range map[int]string{3: actor, 9: msg} {
+			got := rows[1][i]
+			if got != "" && strings.ContainsRune("=+-@\t\r\n", rune(got[0])) {
+				t.Fatalf("formula %q", got)
+			}
+			// encoding/csv reads \r\n inside a cell as \n.
+			if norm := strings.ReplaceAll(want, "\r\n", "\n"); strings.TrimPrefix(got, "'") != strings.TrimPrefix(norm, "'") {
+				t.Fatalf("got %q, want %q", got, norm)
+			}
+		}
+	})
+}
+
+func FuzzListQuery(f *testing.F) {
+	z := newFz(f, nil)
+	f.Add("limit=5&q=%25&source=agent&grant=x&recent=3")
+	f.Fuzz(func(t *testing.T, q string) {
+		u := &url.URL{RawQuery: q}
+		for _, p := range []string{"/api/audit", "/api/audit.csv", "/api/grants"} {
+			code, out := z.do("GET", p+"?"+u.Query().Encode(), z.e.Admin.Email, z.adminTok, nil)
+			no5xx(t, "GET "+p, code, out)
+		}
+	})
 }
