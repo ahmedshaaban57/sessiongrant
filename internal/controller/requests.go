@@ -1,5 +1,7 @@
 package controller
 
+// Asking for access, and a different person who approves or refuses it.
+
 import (
 	"context"
 	"errors"
@@ -153,6 +155,8 @@ func (c *Controller) DenyRequest(ctx context.Context, adminID, requestID, note s
 	})
 }
 
+// decidePrecheck: may this administrator decide this request, and is it
+// still waiting?
 func (c *Controller) decidePrecheck(ctx context.Context, adminID, requestID string) (store.AccessRequest, error) {
 	admin, err := c.st.GetUser(ctx, adminID)
 	if err != nil {

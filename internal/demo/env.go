@@ -157,21 +157,27 @@ func (e *Env) Advance(d time.Duration) { e.Clocks.Advance(d) }
 
 // ---- output helpers ----------------------------------------------------------
 
+// stamp shows both clocks and the time since the start, in front of each
+// line.
 func (e *Env) stamp() string {
 	return fmt.Sprintf("[true %s | controller %s | agent wall %s]",
 		e.CtrlClock.Now().Sub(Start).String(), hm(e.CtrlClock.Now()), hm(e.AgentClock.Now()))
 }
 
+// hm is the time of day in UTC.
 func hm(t time.Time) string { return t.UTC().Format("15:04:05") }
 
+// logf prints one line with both clocks.
 func (e *Env) logf(format string, args ...any) {
 	fmt.Fprintf(e.out, "  %s %s\n", e.stamp(), fmt.Sprintf(format, args...))
 }
 
+// heading prints a title.
 func (e *Env) heading(s string) {
 	fmt.Fprintf(e.out, "\n%s\n%s\n", s, strings.Repeat("=", len(s)))
 }
 
+// expect notes one check and prints whether it passed.
 func (e *Env) expect(scenario, desc, want, got string) {
 	ok := want == got
 	e.Checks = append(e.Checks, Check{Scenario: scenario, Desc: desc, Want: want, Got: got, OK: ok})

@@ -16,7 +16,7 @@ Nothing to install first.
 
 You are now signed in as **Dana Okafor**, the sample administrator.
 
-**About versions:** the pages in this guide are from `v0.6.0`. An older version looks different.
+**About versions:** the pages in this guide are from `v0.6.0`, and `v0.6.1` looks the same. An older version looks different.
 
 ## On Linux, macOS or WSL
 

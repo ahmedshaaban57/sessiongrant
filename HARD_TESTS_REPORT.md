@@ -15,9 +15,9 @@ rather than from pacp's own state:
 - the SQLite file, read with plain SQL
 - wall-clock timing
 
-## Latest run: v0.6.0, 29 December 2026
+## Latest run: v0.6.1, 30 December 2026
 
-Same rules, same kind of machine (4 CPUs, no WireGuard kernel module except in the four-machine lab). Every area was run on the new code.
+Same rules, same kind of machine (4 CPUs, no WireGuard kernel module except in the four-machine lab). Every area was run on the new code. Lines that say v0.5.0 or v0.6.0 were not repeated, because that part of the program did not change since.
 
 | Area | Checks | Pass | Fail | Skipped |
 |---|---|---|---|---|
@@ -32,20 +32,20 @@ The two skips are the ones explained below.
 
 | Also run | Result |
 |---|---|
-| `make test` as root, and with `-race` | 185 tests, 0 fail, 0 data races. The ones that need IPv6 skip on a host without it; they ran on a virtual machine that has it |
+| `make test` as root, and with `-race` | 191 tests, 0 fail, 0 data races. The ones that need IPv6 skip on a host without it; they ran on a virtual machine that has it |
 | `make demo`, `make live`, `make live-wg`, `make live-oidc` | 31, 28, 63 and 16 pass, 0 fail |
 | Console in Chrome (`console_check.py`), and the same with the Windows program under Wine 9.0 | 72 of 72, twice |
 | Console single sign-on with Dex (`console_sso_check.py`) | 10 of 10 |
 | Log chain and encrypted backup judged by Python and `age` v1.4.0 (`tests/hard/files/check.py`) | 9 of 9 |
 | Break-out lab: four virtual machines with their own kernels (emulated CPU, kernel WireGuard) | 24 of 24, and 12 of 12 with power cuts |
 | The same machines with every kind of service, an attack from a broken-into service, removal, and a spare gateway (`run_services.py`, also in the private repository) | 48 of 48 |
-| UDP and IPv6 packets on a virtual machine's own kernel, with 11 disguised shapes (`run_kinds.py`, the same) | all pass |
+| UDP and IPv6 packets on a virtual machine's own kernel, with 11 disguised shapes (`run_kinds.py`, the same), on v0.6.0 | all pass |
 | Docker smoke test; systemd smoke test; a real gateway as a systemd service | 8 of 8; 13 of 13; 9 of 9 (the last on v0.5.0) |
-| Real gateway in Docker on a virtual machine, kernel WireGuard; netem delay, loss, reordering and cuts; clock moved an hour each way (`run_network.py`, kept in the private development repository) | 41 of 41 |
+| Real gateway in Docker on a virtual machine, kernel WireGuard; netem delay, loss, reordering and cuts; clock moved an hour each way (`run_network.py`, kept in the private development repository), on v0.6.0 | 41 of 41 |
 | Windows 11 (build 26300), Chrome 159, real clicks on separate data, simulated blocking, on v0.5.0 | all 8 steps |
-| Fuzzing, 14 targets | about 2.3 million inputs, 0 crashes |
+| Fuzzing, 14 targets, on v0.6.0 | about 2.3 million inputs, 0 crashes |
 | Planted bugs (`tests/hard/mutation/run.py`) | 435: 399 caught, 36 without any effect (`equivalent.txt` says why), 0 missed |
-| Data of the released v0.5.0 opened in this version, then the v0.5.0 gateway with the new server (`tests/hard/files/upgrade.py`) | 15 of 15 |
+| Data of the released v0.6.0 opened in this version, then the v0.6.0 gateway with the new server (`tests/hard/files/upgrade.py`) | 15 of 15 |
 | `govulncheck` | no known vulnerabilities |
 
 Revoke → traffic blocked: 0.83 to 0.98 s, with a sync every second.
@@ -54,16 +54,16 @@ With a history of 100,000 finished grants and 100 open ones (`PACP_HISTORY=10000
 
 | What | Result |
 |---|---|
-| A gateway's question answered | 8 ms |
-| The Access page's data | 16 ms, 246 KB |
+| A gateway's question answered | 10 ms |
+| The Access page's data | 23 ms, 181 KB |
 | The Activity page's data | 1 ms |
-| A search through the whole log | 0.33 s |
-| The whole log as CSV | 1 s, 94 MB |
-| Checking all 400,308 log entries (`audit-verify`) | 18 s |
+| A search through the whole log | 0.34 s |
+| The whole log as CSV | 1.3 s, 94 MB |
+| Checking all 400,308 log entries (`audit-verify`) | 21 s |
 | Database size | 243 MB, about 2.5 KB per grant |
 | Memory in use by server and gateway together | 6 MB |
 
-What the review before this version found and fixed is in `docs/how-we-make`, steps 42 to 45. The rest of this page is the history: the first
+What the reviews found and fixed is in `docs/how-we-make`, steps 42 to 50. The rest of this page is the history: the first
 run with its failures, and the runs after the fixes.
 
 ## Results
@@ -131,7 +131,6 @@ The results after the fixes are in the "Re-run after phase 4" section below.
 ## Re-run after phase 4
 
 The suite was re-run on 2026-12-21 between 06:00 and 09:10 UTC, on the tip of the phase 4 stack (PR #24, `751c34a`), in the same environment.
-Raw output is in `tests/hard/results/rerun/`.
 
 | Area | Checks | Pass | Fail | Skipped | Before the fixes |
 |---|---|---|---|---|---|
@@ -185,4 +184,4 @@ The tools that can run locally were added as oracles. All are test-only cloud in
 
 When `wg` or `nebula-cert` is missing, each of those checks prints SKIP with the reason; nothing is skipped silently.
 
-Totals with the extra oracles: **349 checks, 347 pass, 0 fail, 2 skipped** (the same two skips as before). Logs: `tests/hard/results/rerun/enforcement-with-wg-oracle.txt`, `tests/hard/results/rerun/attacks-with-nebula-oracle.txt`.
+Totals with the extra oracles: **349 checks, 347 pass, 0 fail, 2 skipped** (the same two skips as before).

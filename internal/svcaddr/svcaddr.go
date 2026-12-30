@@ -17,6 +17,7 @@ type Addr struct {
 	UDP bool
 }
 
+// String writes an address the way Parse reads it.
 func (a Addr) String() string {
 	if a.UDP {
 		return a.AddrPort.String() + "/udp"

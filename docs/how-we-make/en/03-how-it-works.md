@@ -32,7 +32,6 @@ It is **one program**, `pacp`, that plays different roles by command:
 | `pacp seed` | Creates a database with sample people, devices and services |
 | `pacp demo` | Runs the acceptance scenarios on fake clocks |
 | `pacp status`, `pacp audit` | Read the database and print status and log |
-| `pacp wglab` | WireGuard lab for tests on Linux |
 
 One program means installing is copying one file, and the controller and agent stay on the same version.
 

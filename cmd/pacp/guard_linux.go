@@ -2,6 +2,8 @@
 
 package main
 
+// pacp guard: the block at boot.
+
 import (
 	"context"
 	"flag"

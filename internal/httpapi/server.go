@@ -3,15 +3,20 @@
 package httpapi
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"embed"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ahmedshaaban57/sessiongrant/internal/brand"
@@ -96,11 +101,9 @@ var (
 	refusedPage = page("console/refused.html") // still holds {{REASON}}
 )
 
+// page returns one of the built-in pages with the product's name in it.
 func page(name string) []byte {
-	b, err := consoleFS.ReadFile(name)
-	if err != nil {
-		panic(err)
-	}
+	b := must(consoleFS.ReadFile(name))
 	return []byte(strings.NewReplacer("{{BRAND}}", html.EscapeString(brand.Name), "{{TAGLINE}}", html.EscapeString(brand.Tagline)).Replace(string(b)))
 }
 
@@ -115,6 +118,7 @@ func consoleHeaders(w http.ResponseWriter, contentType string) {
 	h.Set("Cache-Control", "no-cache") // a new version must not run old scripts
 }
 
+// console answers GET / with the page. The page then asks for its data.
 func (s *Server) console(w http.ResponseWriter, r *http.Request) {
 	consoleHeaders(w, "text/html; charset=utf-8")
 	w.Write(consolePage)
@@ -129,34 +133,67 @@ var assetTypes = map[string]string{
 	"icon.svg": "image/svg+xml",
 }
 
+type assetFile struct {
+	etag          string
+	plain, packed []byte
+}
+
+// assets reads and compresses the console's files once, at the first request.
+var assets = sync.OnceValue(func() map[string]assetFile {
+	out := map[string]assetFile{}
+	for name := range assetTypes {
+		b := must(consoleFS.ReadFile("console/" + name))
+		var z bytes.Buffer
+		w := must(gzip.NewWriterLevel(&z, gzip.BestCompression))
+		w.Write(b)
+		w.Close()
+		sum := sha256.Sum256(b)
+		out[name] = assetFile{etag: hex.EncodeToString(sum[:8]), plain: b, packed: z.Bytes()}
+	}
+	return out
+})
+
+// must is for errors that cannot happen in a program that was built.
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err) // the files are built into the program
+	}
+	return v
+}
+
+// asset sends one of the console's files, compressed if the browser takes it,
+// or 304 if the browser already has this version. Only these fixed files are
+// compressed: answers with people's data never are, because the size of a
+// compressed answer can give away a secret in it.
 func (s *Server) asset(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("file")
-	ct, ok := assetTypes[name]
+	f, ok := assets()[name]
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	b, err := consoleFS.ReadFile("console/" + name)
-	if err != nil {
-		http.NotFound(w, r)
-		return
+	consoleHeaders(w, assetTypes[name])
+	w.Header().Set("Vary", "Accept-Encoding")
+	body, etag := f.plain, f.etag
+	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		w.Header().Set("Content-Encoding", "gzip")
+		body, etag = f.packed, f.etag+"-gz"
 	}
-	consoleHeaders(w, ct)
-	w.Write(b)
+	w.Header().Set("ETag", `"`+etag+`"`)
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
 }
 
 type apiError struct {
 	Error string `json:"error"`
 }
 
+// writeJSON sends v as JSON.
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store") // names, access and the CSRF value
 	w.WriteHeader(code)
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	enc.Encode(v)
+	json.NewEncoder(w).Encode(v)
 }
 
 // Request body limits (hard-test bug B3): no request may make the server
@@ -168,6 +205,8 @@ const (
 
 var errTooLarge = errors.New("request body too large")
 
+// badBody says what is wrong with a request's body in words a person can
+// use.
 func badBody(err error) error {
 	var mbe *http.MaxBytesError
 	if errors.As(err, &mbe) {
@@ -184,6 +223,7 @@ func decodeBody(w http.ResponseWriter, r *http.Request, v any) error {
 	return nil
 }
 
+// fail turns an error into the right HTTP status and a message.
 func fail(w http.ResponseWriter, err error) {
 	code := http.StatusInternalServerError
 	switch {
@@ -208,6 +248,7 @@ func fail(w http.ResponseWriter, err error) {
 
 var errBadRequest = errors.New("bad request")
 
+// bearer returns the token from the Authorization header.
 func bearer(r *http.Request) string {
 	h := r.Header.Get("Authorization")
 	if t, ok := strings.CutPrefix(h, "Bearer "); ok {
@@ -242,6 +283,8 @@ func (s *Server) admin(h func(http.ResponseWriter, *http.Request, store.User)) h
 	}
 }
 
+// info answers GET /api/info: the server's clock, its limits, its public
+// key.
 func (s *Server) info(w http.ResponseWriter, r *http.Request, actor store.User) {
 	writeJSON(w, 200, map[string]any{
 		"controller_time":    s.C.Now(),
@@ -299,6 +342,7 @@ func (s *Server) deviceConfig(w http.ResponseWriter, r *http.Request, actor stor
 		"gateway_tunnel_ip": s.C.GatewayTunnelIP().String(), "retired": d.RetiredAt != nil, "retired_at": d.RetiredAt})
 }
 
+// retireDevice answers POST /api/devices/{id}/retire.
 func (s *Server) retireDevice(w http.ResponseWriter, r *http.Request, actor store.User) {
 	var b struct {
 		Reason string `json:"reason"`
@@ -324,6 +368,8 @@ func (s *Server) retireDevice(w http.ResponseWriter, r *http.Request, actor stor
 		"revoked_grants": revoked, "note": "grants revoked; each stays REVOCATION PENDING until its agent confirms removal; the tunnel address is never reused"})
 }
 
+// directory answers GET /api/directory. An engineer sees less than an
+// administrator.
 func (s *Server) directory(w http.ResponseWriter, r *http.Request, actor store.User) {
 	u, d, sv, a, err := s.C.Store().Directory(r.Context())
 	if err != nil {
@@ -441,6 +487,7 @@ type ConfirmedView struct {
 	AgentHealth   string     `json:"agent_health"`
 }
 
+// ack is one confirmation for the page; nil if there is none.
 func ack(r *store.EnforcementReport) *AckView {
 	if r == nil {
 		return nil
@@ -456,12 +503,14 @@ func ack(r *store.EnforcementReport) *AckView {
 	return &AckView{Kind: kind, AgentTime: r.AgentTime, ReceivedAt: r.ReceivedAt, Detail: r.Detail, Simulated: r.Simulated}
 }
 
+// view is the grant for the page, with the gateway's health now.
 func (srv *Server) view(s controller.GrantStatus) GrantView {
 	v := view(s)
 	v.Confirmed.AgentHealth = srv.C.AgentHealth(s.Agent)
 	return v
 }
 
+// view splits a grant's status into its two halves: recorded and confirmed.
 func view(s controller.GrantStatus) GrantView {
 	g := s.Grant
 	v := GrantView{ID: g.ID, Status: string(s.Status), Explanation: s.Explanation, User: s.User.Name, UserEmail: s.User.Email,
@@ -481,6 +530,7 @@ func view(s controller.GrantStatus) GrantView {
 	return v
 }
 
+// listGrants answers GET /api/grants. An engineer sees only their own.
 func (s *Server) listGrants(w http.ResponseWriter, r *http.Request, actor store.User) {
 	// ?recent=N: every open grant and the newest N others.
 	n, err := limit(r, "recent")
@@ -519,6 +569,7 @@ func canSeeGrant(actor store.User, g store.Grant) bool {
 	return actor.Role == "admin" || g.UserID == actor.ID
 }
 
+// getGrant answers GET /api/grants/{id}.
 func (s *Server) getGrant(w http.ResponseWriter, r *http.Request, actor store.User) {
 	st, err := s.C.GrantStatus(r.Context(), r.PathValue("id"))
 	if err == nil && !canSeeGrant(actor, st.Grant) {
@@ -540,6 +591,7 @@ type IssueBody struct {
 	Reason    string `json:"reason"`
 }
 
+// resolve finds the person, device and service that a request names.
 func (s *Server) resolve(ctx context.Context, b IssueBody) (controller.IssueRequest, error) {
 	var req controller.IssueRequest
 	u, err := s.C.Store().UserByEmail(ctx, b.UserEmail)
@@ -574,6 +626,7 @@ func (s *Server) resolve(ctx context.Context, b IssueBody) (controller.IssueRequ
 	return req, nil
 }
 
+// issueGrant answers POST /api/grants.
 func (s *Server) issueGrant(w http.ResponseWriter, r *http.Request, actor store.User) {
 	var b IssueBody
 	if err := decodeBody(w, r, &b); err != nil {
@@ -599,6 +652,7 @@ func (s *Server) issueGrant(w http.ResponseWriter, r *http.Request, actor store.
 	writeJSON(w, http.StatusCreated, s.view(st))
 }
 
+// revokeGrant answers POST /api/grants/{id}/revoke.
 func (s *Server) revokeGrant(w http.ResponseWriter, r *http.Request, actor store.User) {
 	var b struct {
 		Reason string `json:"reason"`
@@ -620,6 +674,7 @@ func (s *Server) revokeGrant(w http.ResponseWriter, r *http.Request, actor store
 	writeJSON(w, 200, s.view(st))
 }
 
+// audit answers GET /api/audit.
 func (s *Server) audit(w http.ResponseWriter, r *http.Request, actor store.User) {
 	f, err := auditFilter(r)
 	if err != nil {
@@ -654,6 +709,8 @@ type SyncBody struct {
 	Reports []policy.Report `json:"reports"`
 }
 
+// agentSync answers POST /api/agent/sync, the only address that gateways
+// use.
 func (s *Server) agentSync(w http.ResponseWriter, r *http.Request) {
 	// Authenticate before reading the body: the token alone names the agent.
 	agentID, err := s.C.AgentByToken(r.Context(), bearer(r))
@@ -694,6 +751,7 @@ type RequestView struct {
 	GrantID        string     `json:"grant_id,omitempty"`
 }
 
+// requestView is an access request with names in place of IDs.
 func (s *Server) requestView(ctx context.Context, r store.AccessRequest) RequestView {
 	v := RequestView{ID: r.ID, Status: s.C.RequestStatus(r), Duration: r.Duration.String(), Reason: r.Reason, CreatedAt: r.CreatedAt,
 		DecidedAt: r.DecidedAt, DecisionReason: r.DecisionReason, GrantID: r.GrantID}
@@ -714,6 +772,7 @@ func (s *Server) requestView(ctx context.Context, r store.AccessRequest) Request
 	return v
 }
 
+// listRequests answers GET /api/requests. An engineer sees only their own.
 func (s *Server) listRequests(w http.ResponseWriter, r *http.Request, actor store.User) {
 	rs, err := s.C.Store().ListRequests(r.Context())
 	if err != nil {
@@ -730,6 +789,7 @@ func (s *Server) listRequests(w http.ResponseWriter, r *http.Request, actor stor
 	writeJSON(w, 200, map[string]any{"requests": out})
 }
 
+// createRequest answers POST /api/requests.
 func (s *Server) createRequest(w http.ResponseWriter, r *http.Request, actor store.User) {
 	var b IssueBody
 	if err := decodeBody(w, r, &b); err != nil {
@@ -750,6 +810,7 @@ func (s *Server) createRequest(w http.ResponseWriter, r *http.Request, actor sto
 	writeJSON(w, http.StatusCreated, s.requestView(r.Context(), ar))
 }
 
+// decide approves or denies a request.
 func (s *Server) decide(w http.ResponseWriter, r *http.Request, actor store.User, approve bool) {
 	var b struct {
 		Reason string `json:"reason"`
@@ -779,13 +840,17 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request, actor store.User
 	writeJSON(w, 200, s.requestView(r.Context(), ar))
 }
 
+// approveRequest answers POST /api/requests/{id}/approve.
 func (s *Server) approveRequest(w http.ResponseWriter, r *http.Request, actor store.User) {
 	s.decide(w, r, actor, true)
 }
+
+// denyRequest answers POST /api/requests/{id}/deny.
 func (s *Server) denyRequest(w http.ResponseWriter, r *http.Request, actor store.User) {
 	s.decide(w, r, actor, false)
 }
 
+// serviceMode switches strict mode on or off for a service.
 func (s *Server) serviceMode(w http.ResponseWriter, r *http.Request, actor store.User) {
 	var b struct {
 		MaxOffline string `json:"max_offline"` // "0" or "" = best effort

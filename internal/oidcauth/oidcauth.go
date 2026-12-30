@@ -103,6 +103,7 @@ func New(ctx context.Context, cfg Config, st *store.Store, now func() time.Time)
 	}, nil
 }
 
+// random is a value nobody can guess.
 func random() string {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {

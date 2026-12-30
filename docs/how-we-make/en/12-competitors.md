@@ -1,6 +1,6 @@
 # 12. Competitors: where we stand
 
-The full comparison with sources is [COMPETITORS.md](../../COMPETITORS.md), checked on 28 December 2026. This is what to say in a
+The full comparison with sources is [COMPETITORS.md](../../COMPETITORS.md), checked on 30 December 2026. This is what to say in a
 discussion.
 
 ## In one sentence
@@ -23,7 +23,7 @@ The difference matters. "We did not find it" means **we** did not find it in wha
 
 | Product | Its idea | Closest to us | The difference |
 |---|---|---|---|
-| **Tailscale / Headscale** | A network joining all your devices | WireGuard, access with a time limit | They are a whole network, we are one door. We ran Headscale: a revoke is written with nobody confirming it was applied |
+| **Tailscale / Headscale** | A network joining all your devices | WireGuard, access with a time limit | They are a whole network, we are one door. We ran Headscale: a revoke is written with nobody confirming it was applied. Tailscale takes requests in Slack, and has a new product for sensitive access, still in beta |
 | **Teleport** | SSH and database sign-in with full recording | Requests, approval, time limits | It stands inside the connection and sees everything. Time-limited access is in the paid edition |
 | **Twingate** | A ready VPN replacement for companies | Temporary access requests | Has phone apps and standby gateways. Also a mode where people approve themselves with a reason |
 | **Cloudflare Access** | A gateway on Cloudflare's network | Approval for a time | Cloud-based. They say that a revoke can take a while |

@@ -83,6 +83,7 @@ type Client struct {
 	net  *netstack.Net
 }
 
+// hexKey is a key the way wireguard-go wants it.
 func hexKey(k wgtypes.Key) string { return hex.EncodeToString(k[:]) }
 
 // Start builds the lab. Call Close to tear it down.
@@ -278,6 +279,7 @@ func (l *Lab) AddClientFile(name, conf string) error {
 
 var errExist = errors.New("file exists")
 
+// serveEcho is a pretend service: it says its name and repeats each line.
 func serveEcho(ln net.Listener, name string) {
 	for {
 		c, err := ln.Accept()
@@ -300,6 +302,7 @@ func serveEcho(ln net.Listener, name string) {
 	}
 }
 
+// servePackets is the same for UDP.
 func servePackets(pc net.PacketConn, name string) {
 	b := make([]byte, 65535)
 	for {
@@ -398,6 +401,7 @@ func (c *Client) Try(ctx context.Context, addr string, timeout time.Duration) Re
 	return Result{Connected: true, Reply: reply, Took: time.Since(start)}
 }
 
+// roundTrip sends a line and waits for the answer.
 func roundTrip(conn net.Conn, msg string) (string, error) {
 	if _, err := io.WriteString(conn, msg+"\n"); err != nil {
 		return "", fmt.Errorf("write: %w", err)

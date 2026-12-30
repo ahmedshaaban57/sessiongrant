@@ -2,6 +2,9 @@
 
 package controller
 
+// The key file belongs to whoever owns the database, also when root ran the
+// command.
+
 import (
 	"os"
 	"syscall"

@@ -17,6 +17,7 @@ import (
 	"github.com/ahmedshaaban57/sessiongrant/internal/store"
 )
 
+// main runs the command named by the first word after "pacp".
 func main() {
 	if len(os.Args) < 2 {
 		usage()
@@ -61,10 +62,6 @@ func main() {
 		err = runServe(ctx, os.Args[2:])
 	case "agent":
 		err = runAgent(ctx, os.Args[2:])
-	case "wglab":
-		err = runWGLab(ctx, os.Args[2:])
-	case "netns-lo-up": // used by scripts/live-wg-demo.sh inside its throwaway namespace (no iproute2 needed)
-		err = netnsLoopbackUp()
 	default:
 		usage()
 		os.Exit(2)
@@ -78,6 +75,7 @@ func main() {
 // version is set at release build time (-ldflags "-X main.version=...").
 var version = "dev"
 
+// usage prints the help.
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage: pacp COMMAND [options]          (pacp COMMAND -h lists the options)
 
@@ -107,7 +105,6 @@ Demo and tests
   demo          run the acceptance scenarios (simulated time and enforcement)
   status        every grant: what was recorded, what the gateway confirmed   [-db var/demo.db]
   audit         print the activity log               [-db var/demo.db] [-grant ID] [-source controller|agent]
-  wglab         WireGuard test network, only in a throwaway network namespace
   version       print the version`)
 }
 
@@ -118,6 +115,7 @@ const banner = `
 #  Time is simulated with fake clocks (see docs/CLOCKS.md).                 #
 ############################################################################`
 
+// runDemo plays the acceptance stories on fake clocks.
 func runDemo(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("demo", flag.ExitOnError)
 	db := fs.String("db", "var/demo.db", "SQLite database path (recreated on each run)")
@@ -152,6 +150,8 @@ func runDemo(ctx context.Context, args []string) error {
 	return nil
 }
 
+// runStatus prints every grant with what was recorded and what was
+// confirmed.
 func runStatus(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("status", flag.ExitOnError)
 	db := fs.String("db", "var/demo.db", "SQLite database path")
@@ -186,6 +186,7 @@ func runStatus(ctx context.Context, args []string) error {
 	return nil
 }
 
+// runAudit prints the activity log.
 func runAudit(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("audit", flag.ExitOnError)
 	db := fs.String("db", "var/demo.db", "SQLite database path")
@@ -204,6 +205,7 @@ func runAudit(ctx context.Context, args []string) error {
 	return demo.PrintAudit(ctx, os.Stdout, st, f)
 }
 
+// openExisting opens a database, and refuses to make a new one by mistake.
 func openExisting(path string) (*store.Store, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("%s: %w (run `pacp demo` first)", path, err)
@@ -211,6 +213,7 @@ func openExisting(path string) (*store.Store, error) {
 	return store.Open(path)
 }
 
+// dirOf is the folder a file is in.
 func dirOf(p string) string {
 	for i := len(p) - 1; i >= 0; i-- {
 		if p[i] == '/' {

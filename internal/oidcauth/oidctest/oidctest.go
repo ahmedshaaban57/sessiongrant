@@ -68,14 +68,17 @@ func New(clientID, clientSecret string) *Provider {
 // Close stops the provider.
 func (p *Provider) Close() { p.srv.Close() }
 
+// b64 is the encoding that tokens use.
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
+// writeJSON sends v as JSON.
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	json.NewEncoder(w).Encode(v)
 }
 
+// discovery tells a client where the other addresses are.
 func (p *Provider) discovery(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"issuer": p.URL, "authorization_endpoint": p.URL + "/auth", "token_endpoint": p.URL + "/token",
@@ -85,6 +88,7 @@ func (p *Provider) discovery(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
+// jwks hands out the public key.
 func (p *Provider) jwks(w http.ResponseWriter, _ *http.Request) {
 	pub := p.key.PublicKey
 	writeJSON(w, 200, map[string]any{"keys": []map[string]any{{
@@ -118,12 +122,15 @@ func (p *Provider) Authorize(authURL string, u User) (url.Values, error) {
 	return url.Values{"code": {code}, "state": {q.Get("state")}}, nil
 }
 
+// randBytes returns 32 random bytes.
 func randBytes() []byte {
 	b := make([]byte, 16)
 	rand.Read(b)
 	return b
 }
 
+// token exchanges a code for a signed token, and cheats in the way the test
+// asked for.
 func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	p.TokenRequests++
@@ -167,6 +174,7 @@ func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 		"id_token": p.sign(claims)})
 }
 
+// sign makes a signed token from claims.
 func (p *Provider) sign(claims map[string]any) string {
 	h, _ := json.Marshal(map[string]string{"alg": "RS256", "typ": "JWT", "kid": "test"})
 	c, _ := json.Marshal(claims)

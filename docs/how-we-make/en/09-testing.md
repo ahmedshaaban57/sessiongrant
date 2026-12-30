@@ -9,7 +9,7 @@ independent oracle.
 
 | Command | Tests | Count | Real or simulated |
 |---|---|---|---|
-| `make test` | Each part alone, plus kernel tests when root | 185 tests | mixed |
+| `make test` | Each part alone, plus kernel tests when root | 191 tests | mixed |
 | `make demo` | The acceptance conditions on fake clocks | 31 | simulated |
 | `make live` | Real programs and clocks over HTTP | 28 | enforcement simulated |
 | `make live-wg` | Real WireGuard and nftables | 63 | **real** (Linux + root) |
@@ -71,7 +71,7 @@ Also: `go test -race` found 0 problems. 14 fuzz targets took about 2.3 million r
 | The same with the Windows exe on Wine | 72 of 72 |
 | Company sign-in from the page, with a real Dex | 10 of 10 |
 | Log chain and encrypted backup judged by Python and `age` | 9 of 9 |
-| Data of `v0.5.0` in the new version, and an old gateway with the new server | 15 of 15 |
+| Data of `v0.6.0` in the new version, and an old gateway with the new server | 15 of 15 |
 | Docker | 8 of 8 |
 | systemd: server and simulated gateway | 13 of 13 |
 | systemd: real gateway on a machine of its own | 9 of 9 |
@@ -95,12 +95,12 @@ With a history of **100,000 finished grants** and 100 open ones:
 
 | What | Result |
 |---|---|
-| A gateway's question answered | 8 ms |
-| The Access page's data | 16 ms, 246 KB |
+| A gateway's question answered | 10 ms |
+| The Access page's data | 23 ms, 181 KB |
 | The Activity page's data | 1 ms |
-| A search through the whole log | 0.33 s |
-| The whole log as CSV | 1 s, 94 MB |
-| Checking all 400,308 log entries (`audit-verify`) | 18 s |
+| A search through the whole log | 0.34 s |
+| The whole log as CSV | 1.3 s, 94 MB |
+| Checking all 400,308 log entries (`audit-verify`) | 21 s |
 | Database size | 243 MB, about 2.5 KB per grant |
 | Memory in use by server and gateway together | 6 MB |
 
@@ -117,7 +117,7 @@ other 36 change nothing in what the program does, and `equivalent.txt` gives the
 - The same author wrote the code and the tests. Independent oracles reduce that problem; they do not remove it.
 - The kernel's own WireGuard was used only in the virtual machines ([step 37](04-the-story.md)). The other tests use wireguard-go.
 - Those 4 machines are virtual, on one computer. Separate computers on a real network have not been tried.
-- The 4-machine lab ran again after every fix, the last time on `v0.6.0` (29 December).
+- The 4-machine lab ran again after every fix, the last time on `v0.6.1` (30 December).
 - On real Windows we tried the main steps of `v0.5.0` by clicking, not all 72 checks; those ran on Wine. macOS was not tried at all.
 - The bad network was made by software (`netem`) between virtual machines. It is not a real router, cable or Wi-Fi.
 - Another 12 checks cover restarts: they cut the gateway machine's power and boot it again with the server unreachable. All passed,

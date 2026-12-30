@@ -1,5 +1,7 @@
 package httpapi
 
+// The agent's side of the conversation.
+
 import (
 	"bytes"
 	"context"

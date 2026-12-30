@@ -1,5 +1,8 @@
 package store
 
+// Sign-ins: external identities, sessions and sign-ins that are half way
+// through.
+
 import (
 	"context"
 	"database/sql"
@@ -184,6 +187,7 @@ func (s *Store) PurgeExpiredAuth(ctx context.Context, now time.Time, keep time.D
 	return err
 }
 
+// mustAffect turns "no row was changed" into ErrNotFound.
 func mustAffect(res sql.Result, err error) error {
 	if err != nil {
 		return err

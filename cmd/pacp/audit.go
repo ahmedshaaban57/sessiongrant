@@ -1,5 +1,8 @@
 package main
 
+// pacp audit-verify and pacp audit-export: check the activity log, and save
+// it as a table.
+
 import (
 	"context"
 	"errors"

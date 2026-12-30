@@ -1,5 +1,7 @@
 package controller
 
+// A new signing key, after the old one may have leaked.
+
 import (
 	"context"
 	"crypto/ed25519"
@@ -25,6 +27,7 @@ import (
 
 const keySinceSetting = "signing_key_since"
 
+// keyReplacedAt is when the signing key was last replaced; zero if never.
 func keyReplacedAt(ctx context.Context, st *store.Store) (time.Time, error) {
 	v, err := optionalSetting(ctx, st, keySinceSetting)
 	if v == nil || err != nil {

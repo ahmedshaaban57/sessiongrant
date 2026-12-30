@@ -1,5 +1,7 @@
 package httpapi
 
+// Addresses for people, devices, services and WireGuard settings.
+
 import (
 	"fmt"
 	"net/http"
@@ -18,6 +20,7 @@ func writeSecret(w http.ResponseWriter, code int, u store.User, token string) {
 	writeJSON(w, code, map[string]any{"user": u, "token": token})
 }
 
+// createUser answers POST /api/users.
 func (s *Server) createUser(w http.ResponseWriter, r *http.Request, actor store.User) {
 	var b struct {
 		Email string `json:"email"`
@@ -35,6 +38,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request, actor store.
 	writeSecret(w, http.StatusCreated, u, tok)
 }
 
+// replaceToken gives a person a new token; the old one stops working.
 func (s *Server) replaceToken(w http.ResponseWriter, r *http.Request, actor store.User) {
 	tok, err := s.C.ReplaceToken(r.Context(), actor.ID, r.PathValue("id"))
 	if err != nil {
@@ -49,6 +53,7 @@ func (s *Server) replaceToken(w http.ResponseWriter, r *http.Request, actor stor
 	writeSecret(w, http.StatusOK, u, tok)
 }
 
+// offboard ends everything of a person who leaves.
 func (s *Server) offboard(w http.ResponseWriter, r *http.Request, actor store.User) {
 	var b struct {
 		Reason string `json:"reason"`
@@ -65,6 +70,7 @@ func (s *Server) offboard(w http.ResponseWriter, r *http.Request, actor store.Us
 	writeJSON(w, http.StatusOK, map[string]any{"revoked_grants": revoked, "note": "each revoked grant stays REVOCATION PENDING until its agent confirms removal"})
 }
 
+// createDevice answers POST /api/devices.
 func (s *Server) createDevice(w http.ResponseWriter, r *http.Request, actor store.User) {
 	var b struct {
 		UserID      string `json:"user_id"`
@@ -83,6 +89,7 @@ func (s *Server) createDevice(w http.ResponseWriter, r *http.Request, actor stor
 	writeJSON(w, http.StatusCreated, d)
 }
 
+// createService answers POST /api/services.
 func (s *Server) createService(w http.ResponseWriter, r *http.Request, actor store.User) {
 	var b struct {
 		Name       string `json:"name"`
@@ -107,6 +114,7 @@ func (s *Server) createService(w http.ResponseWriter, r *http.Request, actor sto
 	writeJSON(w, http.StatusCreated, sv)
 }
 
+// parseMaxOffline reads the strict-mode time; empty means not strict.
 func parseMaxOffline(v string) (time.Duration, error) {
 	if v == "" || v == "0" {
 		return 0, nil
@@ -118,6 +126,7 @@ func parseMaxOffline(v string) (time.Duration, error) {
 	return d, nil
 }
 
+// gatewayWireGuard stores a gateway's WireGuard key and address.
 func (s *Server) gatewayWireGuard(w http.ResponseWriter, r *http.Request, actor store.User) {
 	var b struct {
 		PublicKey string `json:"public_key"`
@@ -156,6 +165,7 @@ func (s *Server) deviceWireGuard(w http.ResponseWriter, r *http.Request, actor s
 		"private_key_placeholder": controller.PrivateKeyPlaceholder})
 }
 
+// removeService answers POST /api/services/{id}/remove.
 func (s *Server) removeService(w http.ResponseWriter, r *http.Request, actor store.User) {
 	var b struct {
 		Reason string `json:"reason"`
@@ -172,6 +182,7 @@ func (s *Server) removeService(w http.ResponseWriter, r *http.Request, actor sto
 	writeJSON(w, http.StatusOK, map[string]any{"revoked_grants": revoked, "note": "each revoked grant stays REVOCATION PENDING until its agent confirms removal"})
 }
 
+// removeGateway answers POST /api/agents/{id}/remove.
 func (s *Server) removeGateway(w http.ResponseWriter, r *http.Request, actor store.User) {
 	var b struct {
 		Reason string `json:"reason"`

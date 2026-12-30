@@ -28,4 +28,7 @@ The choices behind the program and why they were made. Missing numbers were abou
 | D31 | v0.6.0 | A device's IPv6 tunnel address is computed from its IPv4 one. | Nothing new to assign, sign or reuse by mistake. |
 | D32 | v0.6.0 | Services and gateways are removed, not edited. | A grant is signed for one address and confirmed by one gateway. An edit would leave open access at the old address that no page shows. |
 | D33 | v0.6.0 | Still no automatic standby gateway; a spare by hand is documented and tested. | Two live gateways for one service means that a revoke is confirmed only when both answer, and the broken one is the one that cannot. The honest "Revoke pending" would then be the normal state. |
+| D34 | v0.6.1 | The WireGuard test network is its own test program (`tests/lab`), not a `pacp` command. | It brought a second network stack into the Linux program: 3.1 MB that no user runs. |
+| D35 | v0.6.1 | The console's fixed files are compressed; answers with people's data are not. | The size of a compressed answer can give away a secret in it (the BREACH attack). |
+| D36 | v0.6.1 | The server keeps writing each gateway contact to disk, every 2 seconds. | The stated worst case is counted from the last contact. After a restart an older time would state an end that is too early. |
 

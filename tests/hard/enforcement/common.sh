@@ -3,6 +3,7 @@
 # Needs: root, python3, nft, unshare. Everything runs in a throwaway network+mount namespace.
 # Sourced by run.sh; the caller sets AREA and DIR before sourcing, then calls hard_init "$@".
 BIN=${BIN:-bin/pacp-chaos}
+LABBIN=bin/pacp-lab
 SEEDX=bin/pacp-hard-seedx
 PASS=0; FAIL=0; SKIP=0
 CTRL=127.0.0.1:29180; AGENT=127.0.0.1:29181; LAB=127.0.0.1:29182
@@ -14,11 +15,12 @@ hard_init() {   # re-exec inside the namespace
     [[ $(id -u) -eq 0 ]] || { echo "SKIP $AREA all: needs root (netns, TUN, nftables) (oracle: n/a)"; exit 0; }
     for t in nft python3 unshare; do command -v $t >/dev/null || { echo "SKIP $AREA all: $t missing (oracle: n/a)"; exit 0; }; done
     go build -o bin/pacp-chaos ./cmd/pacp
+    go build -o $LABBIN ./tests/lab
     go build -tags hard -o bin/pacp-hard-seedx ./tests/hard/enforcement/seedx
     exec unshare -n -m -- env PACP_IN_NETNS=1 "$ORIG_SCRIPT" "$@"
   fi
   mount -t tmpfs tmpfs /run
-  $BIN netns-lo-up
+  $LABBIN lo-up
   rm -rf "$DIR"; mkdir -p "$DIR"
   trap hard_cleanup EXIT
 }
@@ -47,7 +49,7 @@ kill9_ctrl() { kill -9 "$CTRL_PID" 2>/dev/null; wait "$CTRL_PID" 2>/dev/null || 
 start_agent() { $BIN agent -seed "$DIR/seed.json" -listen "$AGENT" -sync "${SYNC:-1s}" -backend wireguard -test-api -wg-iface pacpwg0 >>"$DIR/agent.log" 2>&1 & AGENT_PID=$!; wait_http "http://$AGENT/status"; }
 kill9_agent() { kill -9 "$AGENT_PID" 2>/dev/null; wait "$AGENT_PID" 2>/dev/null || true; }
 start_lab() {
-  $BIN wglab -seed "$DIR/seed.json" -iface pacpwg0 -listen "$LAB" >>"$DIR/wglab.log" 2>&1 & LAB_PID=$!
+  $LABBIN run -seed "$DIR/seed.json" -iface pacpwg0 -listen "$LAB" >>"$DIR/wglab.log" 2>&1 & LAB_PID=$!
   wait_http "http://$LAB/"
   # extra listeners: ports on the lab's service IPs (the lab itself only listens on 10.20.0.15:443 and 10.20.0.30:8443)
   python3 - <<'PY' >>"$DIR/echo.log" 2>&1 &

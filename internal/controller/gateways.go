@@ -1,5 +1,7 @@
 package controller
 
+// New gateways, and the one file that each of them starts with.
+
 import (
 	"context"
 	"encoding/base64"
@@ -46,6 +48,7 @@ func (c *Controller) AddGatewayLocal(ctx context.Context, name, url, certPEM str
 	return c.newGateway(ctx, "system", name, url, certPEM)
 }
 
+// newGateway stores a gateway with a new token, and returns its file.
 func (c *Controller) newGateway(ctx context.Context, actor, name, url, certPEM string) (GatewayFile, error) {
 	if err := checkName("gateway", name); err != nil {
 		return GatewayFile{}, err
@@ -96,6 +99,8 @@ func (c *Controller) ReplaceGatewayFileLocal(ctx context.Context, agentID, url, 
 	return c.replaceGatewayFile(ctx, "system", agentID, url, certPEM)
 }
 
+// replaceGatewayFile gives a gateway a new token. The old file stops
+// working at the same moment.
 func (c *Controller) replaceGatewayFile(ctx context.Context, actor, agentID, url, certPEM string) (GatewayFile, error) {
 	a, err := c.st.GetAgent(ctx, agentID)
 	if err != nil {
@@ -121,6 +126,7 @@ func (c *Controller) replaceGatewayFile(ctx context.Context, actor, agentID, url
 	return c.gatewayFile(ctx, a, tok, url, certPEM)
 }
 
+// gatewayFile puts together everything a gateway needs to start.
 func (c *Controller) gatewayFile(ctx context.Context, a store.Agent, token, url, certPEM string) (GatewayFile, error) {
 	f := GatewayFile{ControllerURL: url, ControllerPubKey: base64.StdEncoding.EncodeToString(c.PublicKey()), ControllerCertPEM: certPEM,
 		AgentID: a.ID, AgentName: a.Name, AgentToken: token, Services: []string{}}

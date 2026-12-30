@@ -1,5 +1,8 @@
 package httpapi
 
+// Sign-in through a company account: cookies, sessions and their
+// protection.
+
 import (
 	"bytes"
 	"context"
@@ -47,6 +50,7 @@ type SessionConfig struct {
 	AdminFreshness time.Duration
 }
 
+// adminFreshness is how old a sign-in may be for an administrator's action.
 func (s *Server) adminFreshness() time.Duration {
 	if s.Sessions.AdminFreshness > 0 {
 		return s.Sessions.AdminFreshness
@@ -70,6 +74,7 @@ func (s *Server) fresh(h func(http.ResponseWriter, *http.Request, store.User)) f
 	}
 }
 
+// sessionTTL is how long a sign-in lasts at most.
 func (s *Server) sessionTTL() time.Duration {
 	if s.Sessions.TTL > 0 {
 		return s.Sessions.TTL
@@ -77,6 +82,7 @@ func (s *Server) sessionTTL() time.Duration {
 	return 8 * time.Hour
 }
 
+// sessionIdle is how long a sign-in lasts without being used.
 func (s *Server) sessionIdle() time.Duration {
 	if s.Sessions.Idle > 0 {
 		return s.Sessions.Idle
@@ -84,6 +90,7 @@ func (s *Server) sessionIdle() time.Duration {
 	return time.Hour
 }
 
+// randomToken is a value nobody can guess.
 func randomToken() string {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
@@ -92,16 +99,20 @@ func randomToken() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
+// hashCookie is the cookie's fingerprint; only that is stored.
 func hashCookie(v string) []byte {
 	h := sha256.Sum256([]byte(v))
 	return h[:]
 }
 
+// setCookie sets a cookie that scripts cannot read and that travels only
+// over HTTPS.
 func setCookie(w http.ResponseWriter, name, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", MaxAge: maxAge,
 		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 }
 
+// authLogin sends the browser to the identity provider.
 func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	u, state, err := s.Auth.Begin(r.Context())
 	if err != nil {
@@ -112,6 +123,8 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, u, http.StatusFound)
 }
 
+// authCallback is where the browser comes back: check the answer, find the
+// person, start a session.
 func (s *Server) authCallback(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	q := r.URL.Query()
@@ -173,6 +186,7 @@ func (s *Server) authCallback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
+// authLogout ends the session on the server, not only in the browser.
 func (s *Server) authLogout(w http.ResponseWriter, r *http.Request, actor store.User) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		if err := s.C.Store().RevokeSession(r.Context(), hashCookie(c.Value), s.C.Now()); err != nil {
@@ -195,6 +209,7 @@ type MeView struct {
 	SSO   bool   `json:"sso"`            // OIDC sign-in is configured
 }
 
+// me answers GET /api/me: who is signed in, and how.
 func (s *Server) me(w http.ResponseWriter, r *http.Request, actor store.User) {
 	v := MeView{Email: actor.Email, Name: actor.Name, Role: actor.Role, Via: "token", SSO: s.Auth != nil}
 	if se, ok := sessionFrom(r); ok {
@@ -251,6 +266,7 @@ func (s *Server) fromSession(r *http.Request) (u store.User, se store.Session, o
 
 type sessionKey struct{}
 
+// withSession and sessionFrom carry the session from the check to the work.
 func withSession(ctx context.Context, se store.Session) context.Context {
 	return context.WithValue(ctx, sessionKey{}, se)
 }

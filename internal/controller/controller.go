@@ -191,6 +191,7 @@ func (c *Controller) RecordAuthEvent(ctx context.Context, actor, kind, msg strin
 	return c.audit(ctx, actor, kind, "", "", msg)
 }
 
+// audit writes one line of the log that belongs to no other change.
 func (c *Controller) audit(ctx context.Context, actor, kind, grantID, agentID, msg string) error {
 	return c.st.AppendAudit(ctx, store.AuditEvent{RecordedAt: c.Now(), Source: "controller", Actor: actor, Kind: kind, GrantID: grantID, AgentID: agentID, Message: msg})
 }
@@ -213,6 +214,8 @@ func (c *Controller) RegisterDevice(ctx context.Context, userID, name string, pu
 	return c.registerDevice(ctx, "system", userID, name, pub)
 }
 
+// registerDevice stores a new device and gives it an address that no device
+// ever had.
 func (c *Controller) registerDevice(ctx context.Context, actor, userID, name string, pub wgtypes.Key) (store.Device, error) {
 	u, err := c.st.GetUser(ctx, userID)
 	if err != nil {
@@ -361,6 +364,7 @@ type IssueRequest struct {
 // log, which is append-only and never pruned (hard-test bug B3).
 const MaxReasonLen = 1024
 
+// checkReason: every access needs a reason, and not an endless one.
 func checkReason(reason string) error {
 	if reason == "" {
 		return ErrNoReason
@@ -500,6 +504,7 @@ func (c *Controller) prepareGrant(ctx context.Context, r IssueRequest) (store.Gr
 // case may hold one person twice.
 func samePerson(a, b store.User) bool { return a.ID == b.ID || strings.EqualFold(a.Email, b.Email) }
 
+// spec is the part of a grant that the agent needs, ready to be signed.
 func (c *Controller) spec(g store.Grant, dev store.Device, svc store.Service) policy.GrantSpec {
 	return policy.GrantSpec{GrantID: g.ID, DeviceID: dev.ID, DevicePubKey: dev.WGPublicKey, DeviceTunnelIP: dev.TunnelIP, ServiceID: svc.ID, ServiceAddr: svc.Address,
 		IssuedAt: g.IssuedAt, ExpiresAt: g.ExpiresAt, MaxOffline: g.MaxOffline}
@@ -696,6 +701,7 @@ func (c *Controller) tidy(r policy.Report) policy.Report {
 	return r
 }
 
+// clip cuts s after n bytes, and marks the cut.
 func clip(s string, n int) string {
 	if len(s) > n {
 		return strings.ToValidUTF8(s[:n], "") + "…"
@@ -703,6 +709,7 @@ func clip(s string, n int) string {
 	return s
 }
 
+// revocationAcked: has the agent confirmed that a revoked grant is gone?
 func (c *Controller) revocationAcked(ctx context.Context, grantID string) (bool, error) {
 	return c.endConfirmed(ctx, grantID)
 }
@@ -757,6 +764,8 @@ func (c *Controller) reportRefusal(ctx context.Context, agent store.Agent, r pol
 	return ""
 }
 
+// ingest stores one report from an agent. A report the agent had no right
+// to send is stored as refused, not dropped.
 func (c *Controller) ingest(ctx context.Context, agent store.Agent, r policy.Report) error {
 	if why := c.reportRefusal(ctx, agent, r); why != "" {
 		at := r.AgentTime.UTC()
@@ -779,6 +788,8 @@ func (c *Controller) ingest(ctx context.Context, agent store.Agent, r policy.Rep
 	return err
 }
 
+// describe turns a report into a sentence for the log, with names in place
+// of IDs.
 func (c *Controller) describe(ctx context.Context, r policy.Report) string {
 	devName := "unknown device"
 	if r.DeviceKey != "" {

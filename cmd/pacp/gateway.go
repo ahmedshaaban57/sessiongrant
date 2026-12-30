@@ -1,5 +1,7 @@
 package main
 
+// pacp add-gateway and pacp replace-key.
+
 import (
 	"context"
 	"encoding/json"
@@ -106,6 +108,7 @@ func runAddGateway(ctx context.Context, args []string) error {
 	return nil
 }
 
+// gatewayByName finds a gateway's ID by its name.
 func gatewayByName(ctx context.Context, st *store.Store, name string) (string, error) {
 	_, _, _, agents, err := st.Directory(ctx)
 	if err != nil {
@@ -119,6 +122,7 @@ func gatewayByName(ctx context.Context, st *store.Store, name string) (string, e
 	return "", fmt.Errorf("there is no gateway named %q", name)
 }
 
+// writeGatewayFile writes the file that a new gateway starts with.
 func writeGatewayFile(f *os.File, g controller.GatewayFile) error {
 	b, err := json.MarshalIndent(g, "", "  ")
 	if err != nil {
@@ -205,6 +209,8 @@ func runReplaceKey(ctx context.Context, args []string) error {
 	return nil
 }
 
+// isUnspecified: the address means "every network card", so no gateway can
+// use it to find the server.
 func isUnspecified(addr string) bool {
 	ap, err := netip.ParseAddrPort(addr)
 	return err == nil && ap.Addr().IsUnspecified() || strings.HasPrefix(addr, ":")

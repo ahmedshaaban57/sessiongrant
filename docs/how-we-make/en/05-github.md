@@ -269,7 +269,7 @@ move up.
 
 ### Step 12: one command for merging (PR #30)
 
-- **What:** `merge-stack.sh` (kept in the private development repository) does those steps. `merge-stack.sh 32 33` merges; adding `--dry-run` first only
+- **What:** a small script, `merge-stack.sh`, did those steps (deleted later, when the stack was finished). `merge-stack.sh 32 33` merges; adding `--dry-run` first only
   shows the plan.
 - **Why:** by hand it is dull and easy to get wrong. It stops at the first problem.
 - **Tried how?** PR #30 was merged with the script it contains.
@@ -498,6 +498,11 @@ How it was made, in order:
 - **Why together?** The review attacked the new code too, and some fixes touch the same files. Testing the parts apart would not test what is released.
 - **Why was the review not public at first?** It describes a hole in the version people are using. First the fix comes out, then the
   explanation. This is called responsible disclosure.
+
+### Step 34: one PR for `v0.6.1` (30 December)
+
+- **What:** the smaller program, the faster page and the two new chapters ([step 50](04-the-story.md)), on a branch called `final-pass`.
+- **Why 0.6.1 and not 0.7?** Nothing new for the person who uses it. The last number is for small improvements and fixes.
 
 ## Part three: quick questions
 

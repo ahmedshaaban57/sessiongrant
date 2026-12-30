@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Live end-to-end demo with REAL enforcement:
 #   controller (pacp serve) + agent with the WireGuard backend (pacp agent
-#   -backend wireguard) + a WireGuard test network (pacp wglab), all inside a
+#   -backend wireguard) + a WireGuard test network (tests/lab), all inside a
 #   throwaway network + mount namespace. Access attempts are real TCP
 #   connections from each device's own WireGuard client, through the
 #   encrypted tunnel, filtered by kernel nftables rules the agent installs.
@@ -12,12 +12,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ "${PACP_IN_NETNS:-}" != "1" ]]; then
   [[ $(id -u) -eq 0 ]] || { echo "needs root (network namespace, TUN, nftables)"; exit 2; }
-  if command -v go >/dev/null; then go build -o bin/pacp ./cmd/pacp
-  elif [[ ! -x bin/pacp ]]; then echo "No Go and no bin/pacp: put the prebuilt pacp-linux-amd64 at bin/pacp (see docs/INSTALL.md)"; exit 2; fi
+  command -v go >/dev/null || { echo "needs Go: it builds pacp and the test network"; exit 2; }
+  go build -o bin/pacp ./cmd/pacp; go build -o bin/pacp-lab ./tests/lab
   exec unshare -n -m -- env PACP_IN_NETNS=1 "$0" "$@"
 fi
 mount -t tmpfs tmpfs /run   # private /run for the WireGuard UAPI socket
-bin/pacp netns-lo-up       # fresh namespace: lo starts down (the lab used to bring it up; the controller now starts first)
+bin/pacp-lab lo-up       # fresh namespace: lo starts down (the lab used to bring it up; the controller now starts first)
 
 DIR=var/live-wg
 CTRL=127.0.0.1:28180; AGENT=127.0.0.1:28181; LAB=127.0.0.1:28182
@@ -59,7 +59,7 @@ H=10.20.0.15:443; S=10.20.0.30:8443
 
 start_ctrl
 # the lab's clients take the tunnel addresses the controller assigned (each engineer reads their own device config)
-bin/pacp wglab -seed "$DIR/seed.json" -iface pacpwg0 -listen "$LAB" >>"$DIR/wglab.log" 2>&1 & LAB_PID=$!
+bin/pacp-lab run -seed "$DIR/seed.json" -iface pacpwg0 -listen "$LAB" >>"$DIR/wglab.log" 2>&1 & LAB_PID=$!
 wait_http "http://$LAB/"
 start_agent; sleep 1.5
 echo "agent: $(grep -o '\[REAL ENFORCEMENT[^]]*\]' "$DIR/agent.log" | head -1)"

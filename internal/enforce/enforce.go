@@ -61,6 +61,8 @@ type Simulated struct {
 // NewSimulated returns an empty simulated backend.
 func NewSimulated() *Simulated { return &Simulated{rules: map[string]Rule{}} }
 
+// Name, Simulated, Apply, Remove and Allowed are the Backend interface,
+// done with a table in memory.
 func (s *Simulated) Name() string    { return "simulated-local" }
 func (s *Simulated) Simulated() bool { return true }
 

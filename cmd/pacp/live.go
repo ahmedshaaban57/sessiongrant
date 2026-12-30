@@ -1,5 +1,8 @@
 package main
 
+// The server and the gateway as separate programs: pacp seed, pacp serve
+// and pacp agent.
+
 import (
 	"context"
 	"crypto/ed25519"
@@ -55,6 +58,8 @@ type SeedFile struct {
 	Fronted []string `json:"services,omitempty"`
 }
 
+// runSeed reads the options of `pacp seed`, which makes a database with
+// sample people, devices and services.
 func runSeed(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("seed", flag.ExitOnError)
 	db := fs.String("db", "var/pacp.db", "SQLite database path (must not exist)")
@@ -175,6 +180,8 @@ func writeSeed(path string, sf SeedFile) error {
 	return os.WriteFile(path, b, 0o600)
 }
 
+// runServe reads the options of `pacp serve` and runs the server until it
+// is stopped.
 func runServe(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	db := fs.String("db", "var/pacp.db", "SQLite database path (create with `pacp seed`)")
@@ -246,6 +253,7 @@ type serverOptions struct {
 	RequestTTL        time.Duration // controller.Config.RequestTTL
 }
 
+// splitList turns "a, b" into its parts, without empty ones.
 func splitList(s string) []string {
 	var out []string
 	for _, p := range strings.Split(s, ",") {
@@ -290,6 +298,7 @@ func httpServer(addr string, h http.Handler) *http.Server {
 	return &http.Server{Addr: addr, Handler: h, MaxHeaderBytes: 64 << 10, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 2 * time.Minute, IdleTimeout: 2 * time.Minute}
 }
 
+// serverURL is the address to type for this server.
 func serverURL(srv *http.Server) string {
 	if srv.TLSConfig != nil {
 		return "https://" + srv.Addr
@@ -297,6 +306,7 @@ func serverURL(srv *http.Server) string {
 	return "http://" + srv.Addr
 }
 
+// logRequests prints one line for each request.
 func logRequests(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/agent/sync" {
@@ -306,12 +316,15 @@ func logRequests(h http.Handler) http.Handler {
 	})
 }
 
+// serveUntilSignal runs the servers until Ctrl+C or a stop from the system.
 func serveUntilSignal(ctx context.Context, srvs ...*http.Server) error {
 	ctx, stop := signalContext(ctx)
 	defer stop()
 	return serveAll(ctx, srvs...)
 }
 
+// signalContext ends when the person presses Ctrl+C or the system asks the
+// program to stop.
 func signalContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 }
@@ -367,6 +380,8 @@ func agentStateFile(seed string) string {
 	return filepath.Join(dir, "pacp-fronted.json")
 }
 
+// runAgent reads the options of `pacp agent` and runs the gateway until it
+// is stopped.
 func runAgent(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("agent", flag.ExitOnError)
 	seed := gatewayFlag(fs)
@@ -402,6 +417,7 @@ func gatewayFlag(fs *flag.FlagSet) *string {
 	return p
 }
 
+// readSeed reads a gateway's file, or the file that `pacp seed` wrote.
 func readSeed(path string) (SeedFile, error) {
 	var sf SeedFile
 	b, err := os.ReadFile(path)
@@ -507,6 +523,8 @@ func localOnly(h http.Handler) http.Handler {
 // tickEvery is how often the agent checks local deadlines and strict mode.
 const tickEvery = 200 * time.Millisecond
 
+// syncOnce asks the server once, and prints the result only when it is not
+// the same as last time.
 func (p *agentProcess) syncOnce(ctx context.Context) {
 	err := p.ag.Sync(ctx)
 	msg := "ok"
@@ -524,6 +542,8 @@ func (p *agentProcess) syncOnce(ctx context.Context) {
 	}
 }
 
+// status answers GET /status: what this gateway holds, and what the kernel
+// really has.
 func (p *agentProcess) status(w http.ResponseWriter, _ *http.Request) {
 	st := p.ag.Status()
 	var kernel any
@@ -543,6 +563,8 @@ func (p *agentProcess) status(w http.ResponseWriter, _ *http.Request) {
 		"agent_wall_clock": st.WallClock})
 }
 
+// check answers POST /check: would this device reach this service now, and
+// why?
 func (p *agentProcess) check(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		DeviceKey string `json:"device_key"`
@@ -570,6 +592,8 @@ func (p *agentProcess) check(w http.ResponseWriter, r *http.Request) {
 		"agent_time": d.AgentTime, "last_sync_ok": d.LastSyncOK})
 }
 
+// partition answers POST /partition: it pretends that the cable to the
+// server is cut. For trying things out.
 func (p *agentProcess) partition(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		On bool `json:"on"`
@@ -583,6 +607,8 @@ func (p *agentProcess) partition(w http.ResponseWriter, r *http.Request) {
 	writeJSONResp(w, map[string]any{"partitioned": body.On})
 }
 
+// writeJSONResp sends v as JSON with line breaks, for people who read it in
+// a terminal.
 func writeJSONResp(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	enc := json.NewEncoder(w)

@@ -132,6 +132,7 @@ func SameKey(a, b []byte) bool {
 	return x != nil && y != nil && bytes.Equal(x.RawSubjectPublicKeyInfo, y.RawSubjectPublicKeyInfo)
 }
 
+// leaf is the first certificate in a file; nil if there is none.
 func leaf(certPEM []byte) *x509.Certificate {
 	b, _ := pem.Decode(certPEM)
 	if b == nil {
@@ -144,6 +145,7 @@ func leaf(certPEM []byte) *x509.Certificate {
 	return c
 }
 
+// selfSign makes a certificate for these hosts, signed with its own key.
 func selfSign(key *ecdsa.PrivateKey, hosts []string, now time.Time) (certPEM []byte, err error) {
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
 	if err != nil {
@@ -196,6 +198,8 @@ type servedCert struct {
 	next time.Time // when to look at the files again
 }
 
+// get returns the certificate to serve. Once an hour it looks whether it
+// needs a new one.
 func (s *servedCert) get(now time.Time) (*tls.Certificate, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

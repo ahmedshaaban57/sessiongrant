@@ -68,8 +68,9 @@ Real blocking needs Linux with WireGuard and nftables: see [docs/WIREGUARD.md](d
 
 - [How to use it](docs/how-to-use/README.md): every page and button, five things to try, and fixes for common problems.
 - [How we made it](docs/how-we-make/README.md): the whole project explained from zero, step by step.
+- [Build a small one yourself](docs/how-we-make/en/14-build-a-small-one.md): the idea in about 400 lines of Go, in [`examples/mini`](examples/mini/).
 
-Both are in Egyptian Arabic (بالعربي المصري) and English.
+All of it is in Egyptian Arabic (بالعربي المصري) and English.
 
 ## Compared with other products
 
@@ -94,7 +95,7 @@ failure with its root cause and every skip with its reason: [HARD_TESTS_REPORT.m
 | Load and size | 600 grants and 300 revokes at once over HTTP; a long history | 26 | 26 | 0 | 0 |
 | **Total** | | **358** | **356** | **0** | **2** |
 
-Also checked on this version (29 December 2026):
+Also checked on this version (30 December 2026; the lines about random input, bad networks and Windows clicks are from the versions before it, in parts that did not change):
 
 - `go test -race`: 0 data races. 14 fuzz targets, about 2.3 million random inputs: 0 crashes. `govulncheck`: 0 known vulnerabilities.
 - **435 bugs planted on purpose** in the security code ([`tests/hard/mutation`](tests/hard/mutation/)): the tests caught 399; the other 36 change
@@ -104,7 +105,7 @@ Also checked on this version (29 December 2026):
 - Four virtual machines with their own kernels, kernel WireGuard and a user who tries to break out: 24 of 24, and 12 of 12 with power cuts.
 - The same four machines with a service of each kind (TCP and UDP, IPv4 and IPv6), a broken-into service that attacks the laptop, a service that is
   removed and added again, and a spare gateway: 48 of 48.
-- The data of v0.5.0 opened in this version, and an older gateway with the new server: 15 of 15.
+- The data of v0.6.0 opened in this version, and an older gateway with the new server: 15 of 15.
 - A real gateway in Docker on a machine of its own, a bad network (20% loss, cuts), and its clock moved an hour: 41 of 41.
 - Windows 11, real clicks in Chrome, on v0.5.0: sign in, give, revoke while cut off, ask, approve, add a gateway, log: all passed.
 
@@ -174,7 +175,7 @@ shaken means new problems show up in the tests, not in someone's network.
 
 - To run: nothing (prebuilt binaries). To build: Go 1.22 or newer. The module asks for Go 1.27.5, and with `GOTOOLCHAIN=auto`
   (the default) Go downloads it automatically.
-- Linux or macOS shell, `curl` and `python3` for the live demo script. `pacp` also builds natively on Windows and macOS (`GOOS=windows go build ./cmd/pacp` checked); there only the simulated backend is available, and `wglab` / `-backend wireguard` report that they need Linux (WSL2 works).
+- Linux or macOS shell, `curl` and `python3` for the live demo script. `pacp` also builds natively on Windows and macOS (`GOOS=windows go build ./cmd/pacp` checked); there only the simulated backend is available, and `-backend wireguard` reports that it needs Linux (WSL2 works).
 - No cgo and no system SQLite (uses `modernc.org/sqlite`).
 - For the WireGuard backend tests and `make live-wg`: Linux, root, `unshare`,
   `/dev/net/tun` and nftables in the kernel. Without them those 3 tests skip
@@ -203,7 +204,7 @@ On Debian or Ubuntu the tests need `sudo apt install golang-go make nftables ipr
 Not root, or no `nft`? The tests that use the real firewall are skipped and say why.
 
 ```bash
-make test     # go test -count=1 ./...   (185 tests incl. the WireGuard/nftables tests in a netns, ~2 min as root)
+make test     # go test -count=1 ./...   (191 tests incl. the WireGuard/nftables tests in a netns, ~2 min as root)
 make demo     # fake-clock acceptance scenarios (31 checks)
 make live     # real processes and real clocks over HTTP, simulated enforcement (28 checks, ~60 s)
 make live-wg  # REAL enforcement: WireGuard tunnel + kernel nftables in a throwaway netns (63 checks, a few minutes, root)
@@ -302,7 +303,7 @@ restarting the controller process.
 sudo ./scripts/live-wg-demo.sh
 ```
 
-It re-runs itself in `unshare -n -m`, then starts `pacp wglab`: a gateway
+It re-runs itself in `unshare -n -m`, then starts the test network from `tests/lab`: a gateway
 WireGuard interface, the two services on their real addresses, and one
 WireGuard client per seeded device. It also starts `pacp serve` and
 `pacp agent -backend wireguard -wg-iface pacpwg0` (device tunnel addresses are assigned by the controller and arrive signed in each grant; never reused).

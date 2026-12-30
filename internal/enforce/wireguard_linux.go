@@ -2,6 +2,9 @@
 
 package enforce
 
+// The real door: WireGuard says which device is talking, nftables decides
+// what it may reach.
+
 import (
 	"context"
 	"encoding/binary"
@@ -138,6 +141,8 @@ type element struct {
 	key  string
 }
 
+// elementOf builds the bytes of a set element: the addresses in before, the
+// service's address, its port.
 func elementOf(a svcaddr.Addr, before ...netip.Addr) element {
 	e := element{}
 	for i, k := range kinds {
@@ -244,6 +249,7 @@ func (w *WireGuard) parkPeer(k wgtypes.Key) error {
 	return nil
 }
 
+// removePeer takes a device out of WireGuard. Caller holds w.mu.
 func (w *WireGuard) removePeer(k wgtypes.Key) error {
 	delete(w.parked, k)
 	if !w.peers[k] {
@@ -292,12 +298,16 @@ func (w *WireGuard) Parked() []ParkedPeer {
 	return out
 }
 
+// ifname is an interface name the way the kernel compares it: 16 bytes,
+// filled up with zeros.
 func ifname(n string) []byte {
 	b := make([]byte, unix.IFNAMSIZ)
 	copy(b, n)
 	return b
 }
 
+// install writes the firewall table at the start. What an earlier process
+// left in it about fronted services is carried over.
 func (w *WireGuard) install() error {
 	tables, err := w.nft.ListTablesOfFamily(nftables.TableFamilyINet)
 	if err != nil {
@@ -379,6 +389,7 @@ func matchKind(kind int) []expr.Any {
 // same memory: 8 to 11 are register 1.
 func regAfter(kind, n int) uint32 { return uint32(8 + n*addrLen(kind)/4) }
 
+// saddr loads the packet's sender address into a register.
 func saddr(kind int, reg uint32) expr.Any {
 	off := uint32(12)
 	if kinds[kind].v6 {
@@ -387,6 +398,7 @@ func saddr(kind int, reg uint32) expr.Any {
 	return &expr.Payload{DestRegister: reg, Base: expr.PayloadBaseNetworkHeader, Offset: off, Len: uint32(addrLen(kind))}
 }
 
+// daddr loads the packet's receiver address into a register.
 func daddr(kind int, reg uint32) expr.Any {
 	off := uint32(16)
 	if kinds[kind].v6 {
@@ -403,6 +415,8 @@ func dport(reg uint32) expr.Any {
 // maxElements per netlink message: one message holds at most 64 KiB.
 const maxElements = 500
 
+// addElements adds elements to a set in portions that fit into one message
+// to the kernel.
 func (w *WireGuard) addElements(set *nftables.Set, els []nftables.SetElement) error {
 	for c := range slices.Chunk(els, maxElements) {
 		if err := w.nft.SetAddElements(set, c); err != nil {
@@ -670,6 +684,7 @@ func InstallGuard(cfg WireGuardConfig) (services int, installed bool, err error)
 	return len(w.frontedCur), true, nil
 }
 
+// Name and Simulated are part of the Backend interface.
 func (w *WireGuard) Name() string    { return "wireguard:" + w.cfg.Interface }
 func (w *WireGuard) Simulated() bool { return false }
 
@@ -937,6 +952,8 @@ func (w *WireGuard) Park(_ context.Context, grantID string) error {
 	return w.take(grantID, true)
 }
 
+// take marks a grant's rule as leaving and takes it out of the kernel. park
+// keeps the device's WireGuard session for a while.
 func (w *WireGuard) take(grantID string, park bool) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()

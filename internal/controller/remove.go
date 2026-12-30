@@ -1,5 +1,7 @@
 package controller
 
+// Taking services and gateways out of use without losing their history.
+
 import (
 	"context"
 	"errors"

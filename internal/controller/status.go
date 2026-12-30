@@ -1,5 +1,8 @@
 package controller
 
+// The honest status of a grant: what was decided, what the agent confirmed,
+// and what is only concluded.
+
 import (
 	"context"
 	"errors"
@@ -92,6 +95,8 @@ func (c *Controller) RecentGrantStatus(ctx context.Context, n int) ([]GrantStatu
 	return out, total, err
 }
 
+// statuses works out the status of several grants, reading each person and
+// device only once.
 func (c *Controller) statuses(ctx context.Context, gs []store.Grant) ([]GrantStatus, error) {
 	names := c.newLookup()
 	out := make([]GrantStatus, 0, len(gs))
@@ -115,10 +120,12 @@ type lookup struct {
 	agents   map[string]store.Agent // by service ID
 }
 
+// newLookup starts with nothing remembered.
 func (c *Controller) newLookup() *lookup {
 	return &lookup{c, map[string]store.User{}, map[string]store.Device{}, map[string]store.Service{}, map[string]store.Agent{}}
 }
 
+// cached returns m[id], and asks get for it the first time.
 func cached[T any](ctx context.Context, m map[string]T, id string, get func(context.Context, string) (T, error)) (T, error) {
 	if v, ok := m[id]; ok {
 		return v, nil
@@ -130,6 +137,7 @@ func cached[T any](ctx context.Context, m map[string]T, id string, get func(cont
 	return v, err
 }
 
+// user returns a person by ID.
 func (l *lookup) user(ctx context.Context, id string) (store.User, error) {
 	return cached(ctx, l.users, id, l.st.GetUser)
 }
@@ -148,6 +156,7 @@ func (l *lookup) agentFor(ctx context.Context, serviceID string) (store.Agent, e
 	})
 }
 
+// signed returns the signed grant that an agent gets.
 func (l *lookup) signed(ctx context.Context, g store.Grant) (policy.SignedGrant, error) {
 	dev, err := cached(ctx, l.devices, g.DeviceID, l.st.GetDevice)
 	if err != nil {
@@ -160,6 +169,9 @@ func (l *lookup) signed(ctx context.Context, g store.Grant) (policy.SignedGrant,
 	return l.signedSpec(g, dev, svc)
 }
 
+// statusOf puts together what was decided and what the agent confirmed, and
+// names the result. The order of the cases matters: a confirmation counts
+// first, a conclusion from the clock only without one.
 func (c *lookup) statusOf(ctx context.Context, g store.Grant) (GrantStatus, error) {
 	s := GrantStatus{Grant: g}
 	var err error

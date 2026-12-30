@@ -1,5 +1,8 @@
 package controller
 
+// People, devices and services: adding them, and what happens when someone
+// leaves.
+
 import (
 	"context"
 	"errors"
@@ -33,6 +36,8 @@ var (
 
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
 
+// checkName refuses empty names, very long ones, and characters that cannot
+// be seen.
 func checkName(what, s string) error {
 	if !nameRE.MatchString(s) {
 		return fmt.Errorf("%w: %s name must be 1 to 63 letters, digits, dots, dashes or underscores, starting with a letter or digit", ErrBadInput, what)
@@ -40,6 +45,7 @@ func checkName(what, s string) error {
 	return nil
 }
 
+// requireAdmin returns the person if they are an administrator.
 func (c *Controller) requireAdmin(ctx context.Context, actorID string) (store.User, error) {
 	u, err := c.st.GetUser(ctx, actorID)
 	if err != nil {

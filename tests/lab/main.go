@@ -1,5 +1,11 @@
 //go:build linux
 
+// pacp-lab is the test side of the real-traffic tests: a WireGuard gateway
+// interface, two services and one client per seeded device, inside the current
+// (throwaway) network namespace. It is not part of the shipped program.
+//
+//	pacp-lab lo-up            set lo up in a fresh namespace (no iproute2 needed)
+//	pacp-lab run [options]    the test network, with a probe API that makes real connections
 package main
 
 import (
@@ -11,21 +17,47 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"os/signal"
 	"sort"
+	"syscall"
 	"time"
 
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
-	"github.com/ahmedshaaban57/sessiongrant/internal/enforce"
 	"github.com/ahmedshaaban57/sessiongrant/internal/wglab"
 )
 
-// runWGLab starts the WireGuard test network (gateway interface, services,
+// main runs one of the two commands above.
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	err := fmt.Errorf("usage: pacp-lab lo-up | run [options]")
+	switch {
+	case len(os.Args) == 2 && os.Args[1] == "lo-up":
+		err = wglab.LoopbackUp()
+	case len(os.Args) > 1 && os.Args[1] == "run":
+		err = run(ctx, os.Args[2:])
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+// seedFile is the part of the file from `pacp seed` that the lab needs.
+type seedFile struct {
+	ControllerURL string            `json:"controller_url"`
+	EngineerEmail string            `json:"engineer_email"`
+	DevicePrivate map[string]string `json:"device_private_keys"`
+	UserTokens    map[string]string `json:"user_tokens"`
+}
+
+// run starts the WireGuard test network (gateway interface, services,
 // one client per seeded device) in the current network namespace and serves
 // a probe API that makes real TCP connections through the tunnel. Run it
 // only inside a throwaway namespace (scripts/live-wg-demo.sh does that).
-func runWGLab(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("wglab", flag.ExitOnError)
+func run(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	seed := fs.String("seed", "var/seed.json", "seed file (device private keys)")
 	iface := fs.String("iface", "pacpwg0", "gateway WireGuard interface to create")
 	ctrlURL := fs.String("controller", "", "controller URL (default from seed file); device tunnel addresses are read from it")
@@ -35,7 +67,7 @@ func runWGLab(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	var sf SeedFile
+	var sf seedFile
 	if err := json.Unmarshal(b, &sf); err != nil {
 		return err
 	}
@@ -130,7 +162,7 @@ func runWGLab(ctx context.Context, args []string) error {
 		for k, v := range extra {
 			m[k] = v
 		}
-		writeJSONResp(w, m)
+		writeJSON(w, m)
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /try", func(w http.ResponseWriter, r *http.Request) {
@@ -171,7 +203,7 @@ func runWGLab(ctx context.Context, args []string) error {
 			http.Error(w, err.Error(), 500)
 			return
 		}
-		writeJSONResp(w, map[string]string{"public_key": lab.GatewayKey.String(), "endpoint": fmt.Sprintf("127.0.0.1:%d", cfg.ListenPort),
+		writeJSON(w, map[string]string{"public_key": lab.GatewayKey.String(), "endpoint": fmt.Sprintf("127.0.0.1:%d", cfg.ListenPort),
 			"new_private_key": k.String(), "new_public_key": k.PublicKey().String()})
 	})
 	mux.HandleFunc("POST /client", func(w http.ResponseWriter, r *http.Request) {
@@ -184,23 +216,21 @@ func runWGLab(ctx context.Context, args []string) error {
 			http.Error(w, err.Error(), 400)
 			return
 		}
-		writeJSONResp(w, map[string]string{"device": q.Device})
+		writeJSON(w, map[string]string{"device": q.Device})
 	})
 	srv := &http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	return serveUntilSignal(ctx, srv)
-}
-
-// newBackend picks the agent's data plane. Device tunnel addresses are not
-// configured here: each signed grant carries its device's address.
-func newBackend(kind, iface, stateFile string, services []string) (enforce.Backend, error) {
-	switch kind {
-	case "simulated":
-		return enforce.NewSimulated(), nil
-	case "wireguard":
-		return enforce.NewWireGuard(enforce.WireGuardConfig{Interface: iface, StateFile: stateFile, Services: services})
+	go func() {
+		<-ctx.Done()
+		srv.Close()
+	}()
+	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
+		return err
 	}
-	return nil, fmt.Errorf("unknown backend %q (simulated|wireguard)", kind)
+	return nil
 }
 
-// netnsLoopbackUp sets lo up in the current (throwaway) network namespace.
-func netnsLoopbackUp() error { return wglab.LoopbackUp() }
+// writeJSON sends v as JSON.
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(v)
+}

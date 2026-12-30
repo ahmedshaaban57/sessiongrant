@@ -28,7 +28,7 @@ Windows and macOS builds.
 | `github.com/mdlayher/socket` | `v0.8.0` | MIT | indirect | linux | via `github.com/mdlayher/netlink` |
 | `github.com/ncruces/go-strftime` | `v1.3.0` | MIT | indirect | windows, darwin | via `modernc.org/sqlite` |
 | `github.com/remyoudompheng/bigfft` | `v0.0.0-20230129092748-24d4a6f8daec` | BSD-3-Clause | indirect | linux, windows, darwin | via `modernc.org/sqlite` (math/big helpers) |
-| `github.com/vishvananda/netlink` | `v1.3.1` | Apache-2.0 | direct | linux | `internal/wglab`: interface, address and route setup in the WireGuard lab (`pacp wglab`, Linux only) |
+| `github.com/vishvananda/netlink` | `v1.3.1` | Apache-2.0 | direct | linux | `internal/wglab`: interface, address and route setup in the WireGuard lab (`tests/lab`, tests only, Linux only) |
 | `github.com/vishvananda/netns` | `v0.0.5` | Apache-2.0 | indirect | linux | via `github.com/vishvananda/netlink` (network namespaces) |
 | `golang.org/x/crypto` | `v0.62.0` | BSD-3-Clause | indirect | linux, windows, darwin | via `wireguard-go` (ChaCha20-Poly1305, Curve25519, BLAKE2s) and `wgctrl` |
 | `golang.org/x/net` | `v0.65.0` | BSD-3-Clause | indirect | linux | via `wireguard-go` (conn/ipv4/ipv6) and gvisor |
@@ -36,9 +36,9 @@ Windows and macOS builds.
 | `golang.org/x/sync` | `v0.25.0` | BSD-3-Clause | indirect | linux | via `github.com/google/nftables` and `wireguard-go` |
 | `golang.org/x/sys` | `v0.51.0` | BSD-3-Clause | direct | linux, windows, darwin | `internal/enforce` (`unix` syscalls); also pulled in by most other modules |
 | `golang.org/x/time` | `v0.16.0` | BSD-3-Clause | indirect | linux | via `wireguard-go` (rate limiter) |
-| `golang.zx2c4.com/wireguard` | `v0.0.0-20261024220952-b3bc704ef0ee` | MIT | direct | linux | `internal/wglab`: in-process WireGuard device and netstack for the lab/live-wg demo (Linux only) |
+| `golang.zx2c4.com/wireguard` | `v0.0.0-20261024220952-b3bc704ef0ee` | MIT | direct | linux | `internal/wglab`: in-process WireGuard device and netstack for the lab/live-wg demo (tests only, Linux only) |
 | `golang.zx2c4.com/wireguard/wgctrl` | `v0.0.0-20241231184526-a9ab2273dd10` | MIT | direct | linux, windows, darwin | `internal/enforce`, `internal/agent`, `internal/controller`, `internal/demo`: WireGuard key/peer types (`wgtypes`) on all platforms; peer configuration on Linux |
-| `gvisor.dev/gvisor` | `v0.0.0-20250503011706-39ed1f5ac29c` | Apache-2.0 | indirect | linux | via `wireguard-go` netstack (userspace TCP/IP in `internal/wglab`) |
+| `gvisor.dev/gvisor` | `v0.0.0-20250503011706-39ed1f5ac29c` | Apache-2.0 | indirect | linux | via `wireguard-go` netstack (userspace TCP/IP in `internal/wglab`; tests only) |
 | `modernc.org/libc` | `v1.80.1` | BSD-3-Clause | indirect | linux, windows, darwin | via `modernc.org/sqlite` (transpiled C libc; its LICENSE-3RD-PARTY.md also carries musl and other upstream notices) |
 | `modernc.org/mathutil` | `v1.7.1` | BSD-3-Clause | indirect | linux, windows, darwin | via `modernc.org/sqlite` |
 | `modernc.org/memory` | `v1.12.1` | BSD-3-Clause | indirect | linux, windows, darwin | via `modernc.org/libc` (also ships LICENSE-GO and LICENSE-MMAP-GO, BSD-3/BSD-2 texts for derived code) |

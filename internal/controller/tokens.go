@@ -1,5 +1,7 @@
 package controller
 
+// Tokens for people, for gateways and for the administrator's scripts.
+
 import (
 	"context"
 	"crypto/rand"
@@ -19,6 +21,8 @@ import (
 // ErrBadToken is returned when a token does not match.
 var ErrBadToken = errors.New("controller: invalid token")
 
+// newToken makes a random token and its fingerprint. Only the fingerprint
+// is stored.
 func newToken() (string, []byte, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
@@ -29,6 +33,8 @@ func newToken() (string, []byte, error) {
 	return tok, sum[:], nil
 }
 
+// issueToken stores the fingerprint of a new token under key, in place of
+// the one before.
 func (c *Controller) issueToken(ctx context.Context, key string) (string, error) {
 	tok, sum, err := newToken()
 	if err != nil {
@@ -37,6 +43,7 @@ func (c *Controller) issueToken(ctx context.Context, key string) (string, error)
 	return tok, c.st.PutSetting(ctx, key, sum)
 }
 
+// checkToken compares fingerprints, in a time that gives nothing away.
 func (c *Controller) checkToken(ctx context.Context, key, tok string) error {
 	want, err := c.st.GetSetting(ctx, key)
 	if err != nil {
@@ -62,6 +69,7 @@ func (c *Controller) CheckAdminToken(ctx context.Context, tok string) error {
 	return c.checkToken(ctx, "admin_token_sha256", tok)
 }
 
+// agentTokenKey is where a gateway's token fingerprint is stored.
 func agentTokenKey(agentID string) string { return "agent_token_sha256:" + agentID }
 
 // IssueAgentToken creates (or replaces) an agent's sync token.

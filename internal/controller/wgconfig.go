@@ -1,5 +1,7 @@
 package controller
 
+// The ready WireGuard file for a device.
+
 import (
 	"context"
 	"errors"

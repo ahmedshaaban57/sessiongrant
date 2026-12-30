@@ -1,6 +1,6 @@
 # How SessionGrant compares
 
-Checked on 2026-12-28 from the public pages and source code linked below. No code was copied.
+Checked on 2026-12-30 from the public pages and source code linked below. No code was copied.
 
 **In one line:** the products here are bigger, older and safer to buy. SessionGrant does one narrow thing that we did not find in
 them: it shows an administrator, for each access, what was *decided*, what the gateway *confirmed*, and the latest moment the door
@@ -11,7 +11,7 @@ can still be open.
 | How we know | Products |
 |---|---|
 | **Ran it** | Headscale v0.29.8 with a Tailscale v1.106.5 client (12 December 2026: expiry, revoking while the gateway is frozen); Nebula's `nebula-cert` v1.12.0 (28 December 2026: 4 signed-credential checks, same answers as ours); Dex v2.46.1 (as the sign-in provider in our tests) |
-| **Read the source code** | Tailscale client v1.106.7, NetBird v0.85.2, OpenZiti v2.0.9, Pomerium v0.34.4, Teleport v19.0.2, Boundary v0.21.3, Firezone 1.0.5, Nebula v1.12.0 (20 December 2026) |
+| **Read the source code** | Tailscale client v1.106.7, NetBird v0.85.2, OpenZiti v2.0.9, Pomerium v0.34.4, Teleport v19.0.2, Boundary v0.21.3, Firezone 1.0.5, Nebula v1.12.0 (20 December 2026); NetBird v0.86.1 and Firezone gateway 1.6.7 searched again for timed access (30 December 2026) |
 | **Read public pages only** | Cloudflare Access, Twingate, Netmaker, Defguard 2.0, Pangolin, Tailscale's and Teleport's hosted features (28 December 2026) |
 
 Zscaler is left out: its terms restrict publishing comparisons.
@@ -23,8 +23,8 @@ we did not look.
 
 | | SessionGrant | Tailscale | Teleport | Twingate | Cloudflare Access | Netmaker |
 |---|---|---|---|---|---|---|
-| Access for a limited time | Per device and service, up to 8 hours | Yes, through device attributes, its API or partner products [1] | Yes, up to 14 days [2] | Yes, up to 7 days [3] | Yes, up to 24 hours with an approver [4] | Yes, time set by the administrator [5] |
-| Ask and approve | Yes; nobody can approve their own | Through partner products [1] | Yes, with several reviewers if wanted [2] | Yes; an automatic mode lets people approve themselves with a reason [3] | Yes [4] | Yes [5] |
+| Access for a limited time | Per device and service, up to 8 hours | Yes, through device attributes, its API, its Slack bot or partner products [1]. A separate product for privileged access is in beta [13] | Yes, up to 14 days [2] | Yes, up to 7 days [3] | Yes, up to 24 hours with an approver [4] | Yes, time set by the administrator [5] |
+| Ask and approve | Yes; nobody can approve their own | In Slack, with its bot, or through partner products [1] | Yes, with several reviewers if wanted [2] | Yes; an automatic mode lets people approve themselves with a reason [3] | Yes [4] | Yes [5] |
 | A request nobody answers | Expires after 24 hours | not found | Expires, 1 hour by default [2] | not found | not found | not found |
 | Shows that the gateway *confirmed* a revoke | **Yes** | not found (Headscale: no, we ran it) | not found | not found | not found; a revoke can take a while, and it does not limit how long an open SSH, VNC or RDP session lasts [6] | not found |
 | Shows the latest moment access can last if the gateway is cut off | **Yes** | not found | not found | not found | not found | not found |
@@ -39,6 +39,7 @@ we did not look.
 The other open products: **Firezone** is the closest in design (a time limit per service, kept on the gateway), but its limit is not
 signed and follows the ordinary clock, as far as we read. **Boundary** ends sessions on time and closes their connections, under a
 license that is not open source. **OpenZiti**, **NetBird** and **Pomerium** expire logins, not one person's access to one service.
+NetBird can also let a temporary device reach single ports; as far as we read, it is removed after being idle, not at a set time.
 **Nebula** has certificates that expire, and no way to call one back from a central place. **Defguard** has standby gateways in its
 enterprise plan [7]. **Pangolin** logs every access decision [8].
 
@@ -77,3 +78,4 @@ small Linux setup that somebody is ready to look after.
 10. Twingate, [Gateway High Availability](https://www.twingate.com/docs/gateway-high-availability)
 11. Tailscale, [Security](https://tailscale.com/security)
 12. Twingate, [SOC 2](https://www.twingate.com/blog/announcing-soc2/)
+13. Tailscale, [What is Tailscale PAM?](https://tailscale.com/docs/privileged-access-management/what-is-tailscale-pam)

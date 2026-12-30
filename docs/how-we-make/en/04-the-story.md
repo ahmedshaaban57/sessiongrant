@@ -601,4 +601,16 @@ The whole list, with what was not fixed and why: [SECURITY_REVIEW.md](../../SECU
 
 This is not the same as an outside company. It is the same AI that built it, and nobody signs for the result.
 
+### Step 50: smaller, faster, and possible to rebuild
+
+- **Smaller.** The Linux program carried a whole test network inside it, used only by our own tests. It is now a test tool of its own, `tests/lab`, and
+  the program went from 17.9 to 14.8 MB.
+- **Faster.** The page's files are compressed once, and the browser does not download them again until they change. The answers with data are not
+  compressed, on purpose: compressing secrets together with text from outside can give them away.
+- **Measured before touching anything.** With 20,000 old grants, a gateway gets its answer in 7 ms and the Access page in 16 ms. What was fast enough stayed as it was.
+- **Cleaned.** Old plans and working notes are gone; git still has them.
+- **A book you can build from.** [Chapter 14](14-build-a-small-one.md) builds a small working version from an empty folder, and
+  [chapter 15](15-build-the-real-one.md) builds the real one. A test fails if the code in the book differs from the project. We followed both chapters
+  in an empty folder: every stage compiles and its tests pass.
+
 Next: [5. Everything done on GitHub](05-github.md)

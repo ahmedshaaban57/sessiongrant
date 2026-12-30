@@ -1,5 +1,7 @@
 package demo
 
+// Printing: the status of a grant, and the log.
+
 import (
 	"context"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"github.com/ahmedshaaban57/sessiongrant/internal/store"
 )
 
+// fmtT prints a time, or a dash if there is none.
 func fmtT(t *time.Time) string {
 	if t == nil {
 		return "-"
@@ -29,6 +32,7 @@ func clean(s string) string {
 	}, s)
 }
 
+// ackLine prints one confirmation of the agent, or that there is none.
 func ackLine(r *store.EnforcementReport) string {
 	if r == nil {
 		return "not confirmed"
@@ -110,6 +114,7 @@ func PrintAudit(ctx context.Context, w io.Writer, st *store.Store, f store.Audit
 	return nil
 }
 
+// dash prints a dash in place of nothing.
 func dash(s string) string {
 	if s == "" {
 		return "-"

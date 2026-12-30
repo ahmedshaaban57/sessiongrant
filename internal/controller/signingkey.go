@@ -1,5 +1,7 @@
 package controller
 
+// The file with the secret key that signs every grant.
+
 import (
 	"context"
 	"crypto/ed25519"
@@ -50,6 +52,7 @@ func HasSigningKeyFile(ctx context.Context, st *store.Store) (bool, error) {
 	return pub != nil, err
 }
 
+// optionalSetting reads a setting; nil if there is none.
 func optionalSetting(ctx context.Context, st *store.Store, key string) ([]byte, error) {
 	v, err := st.GetSetting(ctx, key)
 	if errors.Is(err, store.ErrNotFound) {
@@ -115,6 +118,7 @@ func loadSigningKey(ctx context.Context, st *store.Store, path string) (key ed25
 	return key, inDB, nil
 }
 
+// readSigningKey reads the key file and checks that a key is in it.
 func readSigningKey(path string) (ed25519.PrivateKey, error) {
 	fi, err := os.Stat(path)
 	if err != nil {

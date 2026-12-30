@@ -1,5 +1,7 @@
 package main
 
+// pacp up: server and gateway together, and the browser opened.
+
 import (
 	"context"
 	"flag"
@@ -58,6 +60,7 @@ type upRunning struct {
 	done          chan error
 }
 
+// Wait returns when the servers have stopped.
 func (u *upRunning) Wait() error { return <-u.done }
 
 // startUp prepares the data directory and starts both servers; it returns

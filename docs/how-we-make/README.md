@@ -20,8 +20,12 @@ step, every tool, how REA was used, why each choice was made, how it was tested,
 | 11 | [الناقص والتطوير](ar/11-whats-missing.md) | [What is missing](en/11-whats-missing.md) |
 | 12 | [المنافسين: إحنا فين منهم](ar/12-competitors.md) | [Competitors: where we stand](en/12-competitors.md) |
 | 13 | [كل الأخطاء وحلولها](ar/13-bugs.md) | [Every bug and its fix](en/13-bugs.md) |
+| 14 | [ابنِ نسخة صغيرة بإيدك](ar/14-build-a-small-one.md) | [Build a small one yourself](en/14-build-a-small-one.md) |
+| 15 | [ابنِ الحقيقي، ملف ملف](ar/15-build-the-real-one.md) | [Build the real one, file by file](en/15-build-the-real-one.md) |
 
 **عندك مناقشة بكرة؟** اقرا ١ و١٠ و١١ و١٢، وبعدهم ٣ لو فيه وقت.
+**عايز تبنيه بإيدك؟** ابدأ من ١٤ على طول، وبعده ١٥.
 **Short on time?** Read 1, 10, 11 and 12, then 3.
+**Want to build it yourself?** Start at 14, then 15.
 
 To use the program instead: [how-to-use](../how-to-use/README.md).

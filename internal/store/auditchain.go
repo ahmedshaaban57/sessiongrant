@@ -1,5 +1,7 @@
 package store
 
+// The signed chain over the activity log.
+
 import (
 	"bytes"
 	"context"
@@ -121,6 +123,8 @@ func scanAuditRaw(sc interface{ Scan(...any) error }) (id int64, kind, message s
 	return id, kind, message, b.Bytes(), err
 }
 
+// auditHash is an entry's fingerprint. The one before it goes in, so the
+// entries hang together like a chain.
 func auditHash(prev, raw []byte) []byte {
 	h := sha256.New()
 	h.Write([]byte("pacp audit event v1\n"))
@@ -129,8 +133,11 @@ func auditHash(prev, raw []byte) []byte {
 	return h.Sum(nil)
 }
 
+// auditSigned is what the key signs. The words in front keep the signature
+// from fitting anything else.
 func auditSigned(hash []byte) []byte { return append([]byte("pacp audit head v1\n"), hash...) }
 
+// link stores an entry's fingerprint and its signature.
 func (s *Store) link(ctx context.Context, tx *sql.Tx, id int64, hash []byte) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO audit_chain(event_id,hash,signature) VALUES(?,?,?)`, id, hash, s.auditSign(auditSigned(hash)))
 	return err
@@ -160,6 +167,7 @@ type AuditHead struct {
 	Hash []byte
 }
 
+// String writes a head the way ParseAuditHead reads it.
 func (h AuditHead) String() string { return fmt.Sprintf("%d:%s", h.ID, hex.EncodeToString(h.Hash)) }
 
 // ParseAuditHead reads what AuditHead.String wrote.
@@ -267,4 +275,5 @@ type prefixScan struct {
 	first []any
 }
 
+// Scan fills the chain's columns and the event's columns in one go.
 func (p prefixScan) Scan(dst ...any) error { return p.rows.Scan(append(p.first, dst...)...) }

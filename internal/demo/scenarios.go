@@ -1,5 +1,8 @@
 package demo
 
+// The four acceptance stories that the project had to pass from the first
+// day.
+
 import (
 	"context"
 	"errors"
@@ -15,6 +18,7 @@ import (
 
 const grantTTL = 2 * time.Hour
 
+// verdict is the decision as one word.
 func verdict(d agent.Decision) string {
 	if d.Allowed {
 		return "ALLOW"
@@ -22,6 +26,8 @@ func verdict(d agent.Decision) string {
 	return "DENY"
 }
 
+// check asks the agent whether a device may reach a service, and compares
+// the answer.
 func (e *Env) check(ctx context.Context, scenario, label string, key wgtypes.Key, svcID, want string) agent.Decision {
 	d := e.Agent.Check(ctx, key, svcID)
 	reach := "agent's last sync succeeded"
@@ -33,6 +39,8 @@ func (e *Env) check(ctx context.Context, scenario, label string, key wgtypes.Key
 	return d
 }
 
+// sync lets the agent talk to the controller. A cut cable is part of the
+// story, not an error.
 func (e *Env) sync(ctx context.Context) error {
 	err := e.Agent.Sync(ctx)
 	switch {
@@ -47,6 +55,7 @@ func (e *Env) sync(ctx context.Context) error {
 	return nil
 }
 
+// status compares the status that an administrator sees.
 func (e *Env) status(ctx context.Context, scenario, grantID string, want controller.AdminStatus) error {
 	s, err := e.Ctrl.GrantStatus(ctx, grantID)
 	if err != nil {
@@ -57,6 +66,7 @@ func (e *Env) status(ctx context.Context, scenario, grantID string, want control
 	return nil
 }
 
+// issue gives the sample engineer the usual access.
 func (e *Env) issue(ctx context.Context, reason string) (store.Grant, error) {
 	g, err := e.Ctrl.IssueGrant(ctx, controller.IssueRequest{ActorID: e.Admin.ID, UserID: e.Engineer.ID, DeviceID: e.Laptop.ID,
 		ServiceID: e.Historian.ID, Duration: grantTTL, Reason: reason})
@@ -88,12 +98,15 @@ func (e *Env) RunAll(ctx context.Context) ([]Result, error) {
 	return out, nil
 }
 
+// begin starts a story and remembers where the log was.
 func (e *Env) begin(name string) (Result, error) {
 	e.heading(name)
 	from, err := e.Ctrl.Store().LastAuditID(context.Background())
 	return Result{Name: name, AuditFrom: from}, err
 }
 
+// finish prints what an administrator sees at the end, and the log of this
+// story.
 func (e *Env) finish(ctx context.Context, r Result) error {
 	fmt.Fprintf(e.out, "\n  Final administrator view:\n")
 	for _, id := range r.GrantIDs {

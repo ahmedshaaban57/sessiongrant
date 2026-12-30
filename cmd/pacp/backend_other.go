@@ -2,23 +2,20 @@
 
 package main
 
+// Which door the gateway uses, on every system except Linux.
+
 import (
-	"context"
 	"errors"
 	"fmt"
 
 	"github.com/ahmedshaaban57/sessiongrant/internal/enforce"
 )
 
-// The real WireGuard + nftables data plane and its test network are Linux
-// only. On Windows and macOS pacp runs with the simulated backend: seed,
+// The real WireGuard + nftables data plane is Linux only. On Windows and macOS pacp runs with the simulated backend: seed,
 // serve, agent -backend simulated, demo, status, audit and make live work.
 var errLinuxOnly = errors.New("needs Linux (WireGuard + nftables); use -backend simulated here, or run under Linux/WSL2")
 
-func runWGLab(context.Context, []string) error { return fmt.Errorf("wglab: %w", errLinuxOnly) }
-
-func netnsLoopbackUp() error { return errLinuxOnly }
-
+// newBackend picks the gateway's door. Only the simulated one exists here.
 func newBackend(kind, _, _ string, _ []string) (enforce.Backend, error) {
 	switch kind {
 	case "simulated":

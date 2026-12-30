@@ -126,6 +126,7 @@ type Agent struct {
 	maxControllerTime time.Time
 }
 
+// absDur is d without its sign.
 func absDur(d time.Duration) time.Duration {
 	if d < 0 {
 		return -d
@@ -138,9 +139,6 @@ func New(cfg Config, clk Clock, backend enforce.Backend, cp ControlPlane) *Agent
 	return &Agent{cfg: cfg, clk: clk, backend: backend, cp: cp,
 		grants: map[string]*localGrant{}, expired: map[string]expiredGrant{}, revAcked: map[string]bool{}, removeFailed: map[string]bool{}, revUnchecked: map[string]bool{}, endDone: map[string]bool{}, specs: map[string]policy.GrantSpec{}, failed: map[string]string{}}
 }
-
-// ID returns the agent's ID.
-func (a *Agent) ID() string { return a.cfg.ID }
 
 // Backend returns the agent's enforcement backend.
 func (a *Agent) Backend() enforce.Backend { return a.backend }
@@ -429,6 +427,7 @@ func (a *Agent) Sync(ctx context.Context) error {
 	return nil
 }
 
+// newNonce is a random value that is used for one request only.
 func newNonce() string {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
@@ -440,6 +439,8 @@ func newNonce() string {
 // ErrBadSnapshot: the controller's answer did not verify.
 var ErrBadSnapshot = policy.ErrBadSnapshot
 
+// verifySnapshot checks that an answer is signed by the controller and
+// answers this request. Caller holds a.mu.
 func (a *Agent) verifySnapshot(snap policy.Snapshot, nonce string) error {
 	err := policy.VerifySnapshot(a.cfg.ControllerKey, snap, a.cfg.ID, nonce)
 	detail := ""
@@ -483,6 +484,10 @@ func (a *Agent) startAfterRestore(ctx context.Context, snap policy.Snapshot) {
 	clear(a.endDone)
 }
 
+// apply does what a checked snapshot says: open the new grants, close the
+// revoked ones, look for the ended ones, and queue a report on each. anchor
+// is the stopwatch reading from when the request was sent. Caller holds
+// a.mu.
 func (a *Agent) apply(ctx context.Context, snap policy.Snapshot, anchor time.Duration) {
 	a.startAfterRestore(ctx, snap)
 	// controller_time is not signed, so it is only trusted to move forward.

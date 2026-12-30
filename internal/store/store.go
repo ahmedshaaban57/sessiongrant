@@ -329,6 +329,7 @@ func NewID(prefix string) string {
 // ErrNotFound is returned when a lookup finds no row.
 var ErrNotFound = errors.New("store: not found")
 
+// ts is how every time is stored: UTC, as text.
 func ts(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 
 // parseTS reads a stored time. One that cannot be read becomes year 1, which is
@@ -342,6 +343,7 @@ func parseTS(s string) time.Time {
 	return t
 }
 
+// nullTS is nil for a time that is not there.
 func nullTS(ns sql.NullString) *time.Time {
 	if !ns.Valid {
 		return nil
@@ -367,6 +369,7 @@ func (s *Store) PutSetting(ctx context.Context, key string, v []byte) error {
 	return putSetting(ctx, s.db, key, v)
 }
 
+// putSetting stores a value under key, in place of the one before.
 func putSetting(ctx context.Context, x execer, key string, v []byte) error {
 	_, err := x.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES(?,?)
 		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, v)
@@ -413,6 +416,7 @@ type Device struct {
 
 const deviceSelect = `SELECT id,user_id,name,wg_public_key,created_at,tunnel_ip,retired_at,retired_by,retire_reason FROM devices`
 
+// scanDevice reads one device from a query's answer.
 func scanDevice(sc interface{ Scan(...any) error }) (Device, error) {
 	var d Device
 	var c string
@@ -447,12 +451,14 @@ type Agent struct {
 	RemovedAt               *time.Time `json:",omitempty"`
 }
 
+// InsertUser stores a new person.
 func (s *Store) InsertUser(ctx context.Context, u User) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO users(id,email,name,role,created_at) VALUES(?,?,?,?,?)`,
 		u.ID, u.Email, u.Name, u.Role, ts(u.CreatedAt))
 	return err
 }
 
+// GetUser returns a person by ID.
 func (s *Store) GetUser(ctx context.Context, id string) (User, error) {
 	var u User
 	var c string
@@ -471,12 +477,14 @@ func (s *Store) InsertDevice(ctx context.Context, d Device) error {
 	return insertDevice(ctx, s.db, d)
 }
 
+// insertDevice stores a new device, inside a transaction or not.
 func insertDevice(ctx context.Context, x execer, d Device) error {
 	_, err := x.ExecContext(ctx, `INSERT INTO devices(id,user_id,name,wg_public_key,created_at,tunnel_ip) VALUES(?,?,?,?,?,?)`,
 		d.ID, d.UserID, d.Name, d.WGPublicKey, ts(d.CreatedAt), nullStr(d.TunnelIP))
 	return err
 }
 
+// InsertDevice stores a new device as part of a transaction.
 func (t *Tx) InsertDevice(ctx context.Context, d Device) error { return insertDevice(ctx, t.tx, d) }
 
 // AssignedTunnelIPs returns every tunnel address ever assigned, including
@@ -550,6 +558,7 @@ func (s *Store) DeleteDeviceRow(ctx context.Context, id string) error {
 	return err
 }
 
+// GetDevice returns a device by ID, also a retired one.
 func (s *Store) GetDevice(ctx context.Context, id string) (Device, error) {
 	d, err := scanDevice(s.db.QueryRowContext(ctx, deviceSelect+` WHERE id=?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -558,6 +567,7 @@ func (s *Store) GetDevice(ctx context.Context, id string) (Device, error) {
 	return d, err
 }
 
+// InsertService stores a new service.
 func (s *Store) InsertService(ctx context.Context, sv Service) error {
 	return insertService(ctx, s.db, sv)
 }
@@ -571,6 +581,7 @@ func (t *Tx) InsertServiceFor(ctx context.Context, sv Service, agentID string) e
 	return err
 }
 
+// insertService stores a new service, inside a transaction or not.
 func insertService(ctx context.Context, x execer, sv Service) error {
 	_, err := x.ExecContext(ctx, `INSERT INTO services(id,name,address,max_offline_ns,created_at) VALUES(?,?,?,?,?)`,
 		sv.ID, sv.Name, sv.Address, int64(sv.MaxOffline), ts(sv.CreatedAt))
@@ -580,6 +591,7 @@ func insertService(ctx context.Context, x execer, sv Service) error {
 // durScan scans an INTEGER nanosecond column into a time.Duration.
 type durScan time.Duration
 
+// Scan reads a length of time that was stored as a number.
 func (d *durScan) Scan(v any) error {
 	n, ok := v.(int64)
 	if !ok {
@@ -601,6 +613,7 @@ func (t *Tx) SetServiceMaxOffline(ctx context.Context, id string, d time.Duratio
 	return nil
 }
 
+// GetService returns a service by ID, also a removed one.
 func (s *Store) GetService(ctx context.Context, id string) (Service, error) {
 	var sv Service
 	var c string
@@ -614,6 +627,7 @@ func (s *Store) GetService(ctx context.Context, id string) (Service, error) {
 	return sv, err
 }
 
+// InsertAgent stores a new gateway and the services behind it.
 func (s *Store) InsertAgent(ctx context.Context, a Agent) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -640,6 +654,7 @@ func (t *Tx) InsertAgent(ctx context.Context, a Agent) error {
 	return nil
 }
 
+// GetAgent returns a gateway and the IDs of its services.
 func (s *Store) GetAgent(ctx context.Context, id string) (Agent, error) {
 	var a Agent
 	var c string
@@ -693,6 +708,7 @@ func (s *Store) LastReportSeq(ctx context.Context, agentID string) (int64, error
 	return n.Int64, err
 }
 
+// TouchAgent notes that a gateway was just in contact.
 func (s *Store) TouchAgent(ctx context.Context, id string, at time.Time) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE agents SET last_seen_at=? WHERE id=?`, ts(at), id)
 	return err
@@ -833,6 +849,7 @@ const grantSelect = `SELECT g.id,g.user_id,g.device_id,g.service_id,g.granted_by
 	r.revoked_by,r.reason,r.revoked_at
 	FROM grants g LEFT JOIN revocations r ON r.grant_id=g.id`
 
+// scanGrant reads one grant and its revocation from a query's answer.
 func scanGrant(sc interface{ Scan(...any) error }) (Grant, error) {
 	var g Grant
 	var issued, expires string
@@ -848,6 +865,7 @@ func scanGrant(sc interface{ Scan(...any) error }) (Grant, error) {
 	return g, nil
 }
 
+// GetGrant returns a grant by ID.
 func (s *Store) GetGrant(ctx context.Context, id string) (Grant, error) {
 	g, err := scanGrant(s.db.QueryRowContext(ctx, grantSelect+` WHERE g.id=?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -892,6 +910,7 @@ func (s *Store) RecentGrants(ctx context.Context, n int) (gs []Grant, total int,
 	return gs, total, err
 }
 
+// inList makes the "(?,?,?)" of a query and its values.
 func inList(ids []string) (string, []any) {
 	args := make([]any, len(ids))
 	for i, id := range ids {
@@ -905,6 +924,7 @@ func (t *Tx) GrantsOnDevice(ctx context.Context, deviceID string) ([]Grant, erro
 	return queryGrants(ctx, t.tx, ` WHERE g.device_id=?`, deviceID)
 }
 
+// queryGrants returns the grants that fit where.
 func (s *Store) queryGrants(ctx context.Context, where string, args ...any) ([]Grant, error) {
 	return queryGrants(ctx, s.db, where, args...)
 }
@@ -945,6 +965,7 @@ type AccessRequest struct {
 	GrantID                              string
 }
 
+// InsertRequest stores a new access request.
 func (t *Tx) InsertRequest(ctx context.Context, r AccessRequest) error {
 	_, err := t.tx.ExecContext(ctx, `INSERT INTO access_requests(id,requester_id,device_id,service_id,duration_ns,reason,status,created_at)
 		VALUES(?,?,?,?,?,?,?,?)`, r.ID, r.RequesterID, r.DeviceID, r.ServiceID, int64(r.Duration), r.Reason, r.Status, ts(r.CreatedAt))
@@ -981,6 +1002,7 @@ var ErrNotPending = errors.New("store: access request is not pending")
 
 const requestSelect = `SELECT id,requester_id,device_id,service_id,duration_ns,reason,status,created_at,COALESCE(decided_by,''),decided_at,decision_reason,COALESCE(grant_id,'') FROM access_requests`
 
+// scanRequest reads one access request from a query's answer.
 func scanRequest(sc interface{ Scan(...any) error }) (AccessRequest, error) {
 	var r AccessRequest
 	var dur int64
@@ -994,6 +1016,7 @@ func scanRequest(sc interface{ Scan(...any) error }) (AccessRequest, error) {
 	return r, nil
 }
 
+// GetRequest returns an access request by ID.
 func (s *Store) GetRequest(ctx context.Context, id string) (AccessRequest, error) {
 	r, err := scanRequest(s.db.QueryRowContext(ctx, requestSelect+` WHERE id=?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1002,6 +1025,7 @@ func (s *Store) GetRequest(ctx context.Context, id string) (AccessRequest, error
 	return r, err
 }
 
+// ListRequests returns all access requests, newest first.
 func (s *Store) ListRequests(ctx context.Context) ([]AccessRequest, error) {
 	rows, err := s.db.QueryContext(ctx, requestSelect+` ORDER BY rowid DESC`)
 	if err != nil {
@@ -1152,6 +1176,8 @@ type execer interface {
 	ExecContext(ctx context.Context, q string, args ...any) (sql.Result, error)
 }
 
+// insertAudit writes one line of the log and links it into the signed
+// chain.
 func (s *Store) insertAudit(ctx context.Context, tx *sql.Tx, e AuditEvent) error {
 	var at any
 	if e.AgentTime != nil {
@@ -1198,18 +1224,22 @@ type Tx struct {
 	s  *Store
 }
 
+// InsertGrant stores a new grant. Nothing can edit or delete it afterwards.
 func (t *Tx) InsertGrant(ctx context.Context, g Grant) error {
 	_, err := t.tx.ExecContext(ctx, `INSERT INTO grants(id,user_id,device_id,service_id,granted_by,reason,issued_at,expires_at,max_offline_ns,signature)
 		VALUES(?,?,?,?,?,?,?,?,?,?)`, g.ID, g.UserID, g.DeviceID, g.ServiceID, g.GrantedBy, g.Reason, ts(g.IssuedAt), ts(g.ExpiresAt), int64(g.MaxOffline), g.Signature)
 	return err
 }
 
+// InsertRevocation stores that a grant was taken back. It is a row of its
+// own; the grant stays as it was.
 func (t *Tx) InsertRevocation(ctx context.Context, r Revocation) error {
 	_, err := t.tx.ExecContext(ctx, `INSERT INTO revocations(grant_id,revoked_by,reason,revoked_at) VALUES(?,?,?,?)`,
 		r.GrantID, r.RevokedBy, r.Reason, ts(r.RevokedAt))
 	return err
 }
 
+// AppendAudit writes one line of the log as part of a transaction.
 func (t *Tx) AppendAudit(ctx context.Context, e AuditEvent) error {
 	return t.s.insertAudit(ctx, t.tx, e)
 }
@@ -1291,6 +1321,7 @@ func (s *Store) ListAudit(ctx context.Context, f AuditFilter) ([]AuditEvent, err
 // the direction of the text after them.
 func Unprintable(r rune) bool { return unicode.IsControl(r) || r == '\u202d' || r == '\u202e' }
 
+// nullStr stores an empty text as "nothing".
 func nullStr(s string) any {
 	if s == "" {
 		return nil
@@ -1298,6 +1329,7 @@ func nullStr(s string) any {
 	return s
 }
 
+// boolInt is how SQLite stores yes and no.
 func boolInt(b bool) int {
 	if b {
 		return 1

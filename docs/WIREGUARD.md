@@ -76,7 +76,7 @@ PersistentKeepalive = 25
 `make live-wg` (W0b) builds a new client from this file and sends real traffic: blocked, then connected after a grant,
 then blocked after the revoke.
 
-## Test fixture (`internal/wglab`, `pacp wglab`)
+## Test fixture (`internal/wglab`, `tests/lab`)
 
 This runs inside a throwaway network and mount namespace (`unshare -n -m`, with
 a private tmpfs on `/run` for the WireGuard UAPI socket). Nothing outside the

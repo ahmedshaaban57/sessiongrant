@@ -1,5 +1,8 @@
 package main
 
+// pacp init and pacp add-admin: an empty start in your own name, and a
+// second administrator.
+
 import (
 	"context"
 	"encoding/base64"
@@ -51,6 +54,8 @@ func runInit(ctx context.Context, args []string) error {
 	return nil
 }
 
+// initDB makes the new database: the first administrator, one gateway, and
+// the file that holds their tokens.
 func initDB(ctx context.Context, db, seedPath, url, email, name, gateway string, certPEM []byte) error {
 	st, err := store.Open(db)
 	if err != nil {

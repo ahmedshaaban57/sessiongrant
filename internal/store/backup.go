@@ -1,5 +1,7 @@
 package store
 
+// A copy of the running database, and checks on it.
+
 import (
 	"context"
 	"errors"

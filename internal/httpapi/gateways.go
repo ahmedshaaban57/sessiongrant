@@ -1,5 +1,7 @@
 package httpapi
 
+// Addresses for gateways, and the log as a file.
+
 import (
 	"encoding/csv"
 	"fmt"
@@ -36,11 +38,14 @@ func onlyThisComputer(raw string) bool {
 	return u.Hostname() == "localhost" || err == nil && (ip.IsLoopback() || ip.IsUnspecified())
 }
 
+// writeGateway sends a gateway's file to the browser, once: it holds a
+// token.
 func (s *Server) writeGateway(w http.ResponseWriter, code int, f controller.GatewayFile) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, code, map[string]any{"filename": "gateway-" + f.AgentName + ".json", "file": f, "only_this_computer": onlyThisComputer(f.ControllerURL)})
 }
 
+// certPEM is the certificate gateways must trust; empty without HTTPS.
 func (s *Server) certPEM() (string, error) {
 	if s.CertPEM == nil {
 		return "", nil
@@ -49,6 +54,7 @@ func (s *Server) certPEM() (string, error) {
 	return string(b), err
 }
 
+// createGateway answers POST /api/agents.
 func (s *Server) createGateway(w http.ResponseWriter, r *http.Request, actor store.User) {
 	var b struct {
 		Name string `json:"name"`
@@ -70,6 +76,7 @@ func (s *Server) createGateway(w http.ResponseWriter, r *http.Request, actor sto
 	s.writeGateway(w, http.StatusCreated, f)
 }
 
+// replaceGatewayFile answers POST /api/agents/{id}/file.
 func (s *Server) replaceGatewayFile(w http.ResponseWriter, r *http.Request, actor store.User) {
 	cert, err := s.certPEM()
 	if err != nil {
@@ -109,6 +116,7 @@ func limit(r *http.Request, name string) (int, error) {
 	return n, nil
 }
 
+// auditCSV answers GET /api/audit.csv: the whole log, for a spreadsheet.
 func (s *Server) auditCSV(w http.ResponseWriter, r *http.Request, actor store.User) {
 	if actor.Role != "admin" {
 		fail(w, controller.ErrNotAdmin)

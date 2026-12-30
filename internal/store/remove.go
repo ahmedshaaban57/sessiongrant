@@ -1,5 +1,7 @@
 package store
 
+// Taking services and gateways out of use in the database.
+
 import (
 	"context"
 	"fmt"
@@ -19,6 +21,8 @@ WHEN EXISTS(SELECT 1 FROM services WHERE id=NEW.service_id AND removed_at IS NOT
 BEGIN SELECT RAISE(ABORT, 'the service was removed or the device retired'); END;
 `
 
+// remove marks a row as removed and frees its name for a new one. The row
+// stays, because the history points to it.
 func (t *Tx) remove(ctx context.Context, table, id string, at time.Time) error {
 	res, err := t.tx.ExecContext(ctx, `UPDATE `+table+` SET removed_at=?, name=name||' (removed '||substr(id,-6)||')' WHERE id=? AND removed_at IS NULL`, ts(at), id)
 	if err != nil {
@@ -60,6 +64,7 @@ func (t *Tx) RemoveAgent(ctx context.Context, id, tokenSetting string, at time.T
 	return err
 }
 
+// ids runs a query for IDs.
 func (t *Tx) ids(ctx context.Context, q string, args ...any) ([]string, error) {
 	rows, err := t.tx.QueryContext(ctx, q, args...)
 	if err != nil {

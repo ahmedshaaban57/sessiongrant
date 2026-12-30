@@ -1,5 +1,7 @@
 package controller
 
+// What must happen after a backup was restored.
+
 import (
 	"context"
 	"errors"

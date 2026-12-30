@@ -1,5 +1,7 @@
 package main
 
+// pacp backup, pacp restore and pacp new-token.
+
 import (
 	"archive/zip"
 	"bytes"
@@ -47,6 +49,8 @@ type manifest struct {
 	SHA256  map[string]string `json:"sha256"`
 }
 
+// runBackup reads the options of `pacp backup`, writes the backup, and
+// removes old ones if asked to.
 func runBackup(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("backup", flag.ExitOnError)
 	dir := fs.String("dir", "pacp-data", "data folder to back up")
@@ -132,6 +136,8 @@ func readPassphrase(path string) (string, error) {
 	return line, nil
 }
 
+// backup writes one zip file with the database, the signing key and the
+// certificate, encrypted if pass is not empty.
 func backup(ctx context.Context, dir, out, pass string) (err error) {
 	st, err := openExisting(filepath.Join(dir, dbName))
 	if err != nil {
@@ -217,6 +223,7 @@ func backup(ctx context.Context, dir, out, pass string) (err error) {
 
 type nopCloser struct{ io.Writer }
 
+// Close does nothing: whoever opened the file closes it.
 func (nopCloser) Close() error { return nil }
 
 const ageHeader = "age-encryption.org/"
@@ -250,6 +257,8 @@ func openBackup(path, pass string) (*zip.Reader, error) {
 	return z, nil
 }
 
+// runRestore reads the options of `pacp restore` and tells the person what
+// to do next.
 func runRestore(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("restore", flag.ExitOnError)
 	from := fs.String("from", "", "backup file made by `pacp backup` (required)")
@@ -285,6 +294,8 @@ Stop the old server, then start this one: pacp up -dir %s
 	return nil
 }
 
+// restore unpacks a backup into a new folder, checks it, and closes every
+// access that was open in it.
 func restore(ctx context.Context, from, dir, adminEmail, pass string) (m manifest, res controller.RestoreResult, err error) {
 	z, err := openBackup(from, pass)
 	if err != nil {
@@ -363,6 +374,8 @@ func restore(ctx context.Context, from, dir, adminEmail, pass string) (m manifes
 	return m, res, os.Rename(tmp, dir)
 }
 
+// closeRestored opens the restored database, checks it, and ends the old
+// access and sign-ins.
 func closeRestored(ctx context.Context, db, adminEmail string, takenAt time.Time) (res controller.RestoreResult, err error) {
 	st, err := store.Open(db)
 	if err != nil {
@@ -383,6 +396,7 @@ func closeRestored(ctx context.Context, db, adminEmail string, takenAt time.Time
 	return res, nil
 }
 
+// readZip returns one file out of the backup.
 func readZip(z *zip.Reader, name string) ([]byte, error) {
 	f, err := z.Open(name)
 	if err != nil {
